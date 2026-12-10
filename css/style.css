@@ -520,18 +520,202 @@ html, body {
     color: #fee2e2;
 }
 
-/* Left Molecular Info Card */
-.info-card {
+/* Left Column: Screening Ranking Leaderboard + Molecular/Protein Info Card */
+.left-column {
     position: absolute;
     left: 16px;
+    top: 122px;
     bottom: 84px;
-    width: 276px;
-    padding: 16px;
-    border-radius: var(--radius-lg);
+    width: 286px;
     z-index: 15;
     display: flex;
     flex-direction: column;
+    justify-content: flex-end;
+    gap: 10px;
+    pointer-events: none;
+}
+
+.left-column > * {
+    pointer-events: auto;
+}
+
+.screening-card {
+    padding: 12px 14px;
+    border-radius: var(--radius-lg);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    flex: 0 1 auto;
+    max-height: 46%;
+    overflow: hidden;
+}
+
+.screening-card.collapsed .screening-body {
+    display: none;
+}
+
+.screening-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.icon-btn-text {
+    width: auto;
+    padding: 0 7px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+}
+
+.screening-body {
+    min-height: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+}
+
+.screening-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+
+.screening-list::-webkit-scrollbar {
+    width: 4px;
+}
+
+.screening-list::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.25);
+    border-radius: 999px;
+}
+
+.screening-row {
+    width: 100%;
+    text-align: left;
+    padding: 7px 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(148, 163, 184, 0.12);
+    background: rgba(15, 23, 42, 0.56);
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.screening-row:hover {
+    border-color: rgba(56, 189, 248, 0.45);
+    background: rgba(30, 41, 59, 0.72);
+    color: var(--text-primary);
+}
+
+.screening-row.active {
+    border-color: rgba(56, 189, 248, 0.78);
+    background: rgba(14, 165, 233, 0.2);
+    color: var(--text-primary);
+}
+
+.screening-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.screening-name-wrap {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.screening-rank {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 5px;
+    background: rgba(100, 116, 139, 0.22);
+    color: var(--text-secondary);
+    flex-shrink: 0;
+}
+
+.screening-rank.rank-1 {
+    background: rgba(16, 185, 129, 0.22);
+    color: #6ee7b7;
+}
+
+.screening-rank.rank-2 {
+    background: rgba(56, 189, 248, 0.22);
+    color: #7dd3fc;
+}
+
+.screening-rank.rank-3 {
+    background: rgba(168, 85, 247, 0.22);
+    color: #d8b4fe;
+}
+
+.screening-ligand-name {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-primary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.screening-score {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #6ee7b7;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.screening-row-sub {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: var(--text-muted);
+}
+
+.screening-bar-track {
+    width: 100%;
+    height: 3px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.14);
+    overflow: hidden;
+}
+
+.screening-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: #38bdf8;
+}
+
+.screening-bar-fill.rank-1 {
+    background: #10b981;
+}
+
+.info-card {
+    width: 100%;
+    padding: 16px;
+    border-radius: var(--radius-lg);
+    display: flex;
+    flex-direction: column;
     gap: 12px;
+    flex-shrink: 0;
 }
 
 .info-header {
@@ -1417,6 +1601,99 @@ html, body {
     color: var(--text-muted);
 }
 
+/* Batch Virtual Screening Box inside Docking Tab */
+.batch-card {
+    background: rgba(15, 23, 42, 0.5);
+    border: 1px solid rgba(148, 163, 184, 0.14);
+    border-radius: var(--radius-sm);
+    padding: 8px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.batch-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.batch-toggle-btn {
+    background: transparent;
+    border: none;
+    color: var(--accent);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0;
+}
+
+.batch-toggle-btn:hover {
+    text-decoration: underline;
+}
+
+.batch-textarea {
+    width: 100%;
+    min-height: 76px;
+    resize: vertical;
+    padding: 7px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--glass-border);
+    background: rgba(7, 11, 20, 0.72);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.45;
+    outline: none;
+}
+
+.batch-textarea:focus {
+    border-color: rgba(56, 189, 248, 0.65);
+}
+
+.batch-quick-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+
+.batch-fill-btn {
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--glass-border);
+    background: rgba(30, 41, 59, 0.65);
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 10.5px;
+    cursor: pointer;
+}
+
+.batch-fill-btn:hover {
+    color: var(--text-primary);
+    border-color: var(--glass-border-strong);
+}
+
+.batch-run-btn {
+    margin-left: auto;
+    padding: 5px 11px;
+    border: none;
+    border-radius: 6px;
+    background: linear-gradient(135deg, #10b981, #0ea5e9);
+    color: #fff;
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.batch-run-btn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
 /* Gemini AI Summary Tab */
 .ai-section {
     display: flex;
@@ -1845,9 +2122,11 @@ html, body {
 }
 
 @media (max-width: 768px) {
-    .info-card {
+    .left-column {
         width: 220px;
         bottom: 78px;
+    }
+    .info-card {
         padding: 12px;
     }
     .receptor-panel {

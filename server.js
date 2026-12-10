@@ -19,7 +19,11 @@ import {
 import { resolveIUPACToSMILES } from './iupacResolver.js';
 import { getReceptorAffinityProfile } from './receptorService.js';
 import { resolveProteinFromFASTA, SAMPLE_PROTEIN_FASTAS } from './proteinService.js';
-import { checkDockingTools, runMolecularDocking } from './dockingService.js';
+import {
+    checkDockingTools,
+    runMolecularDocking,
+    runBatchMolecularDocking,
+} from './dockingService.js';
 import {
     fetchAvailableGeminiModels,
     buildDockingSummaryPrompt,
@@ -180,6 +184,67 @@ export function createApp() {
         } catch (err) {
             return res.status(400).json({
                 error: err?.message || 'Unable to run molecular docking',
+            });
+        }
+    });
+
+    app.post('/api/dock/batch', async (req, res) => {
+        try {
+            const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+            if (rawItems.length === 0) {
+                return res.status(400).json({ error: 'Please provide at least 1 ligand for Batch Virtual Screening' });
+            }
+            if (rawItems.length > 20) {
+                return res.status(400).json({ error: 'Maximum 20 ligands per batch screening run' });
+            }
+
+            const resolvedLigands = [];
+            const resolveErrors = [];
+            const seenSmiles = new Set();
+
+            for (const entry of rawItems) {
+                let smiles = typeof entry?.smiles === 'string' ? entry.smiles.trim() : '';
+                let ligandName = typeof entry?.ligandName === 'string' ? entry.ligandName.trim() : '';
+                const query = typeof entry?.query === 'string' ? entry.query.trim() : '';
+
+                if (!smiles && query) {
+                    const resolved = await resolveIUPACToSMILES(query);
+                    if (resolved?.smiles) {
+                        smiles = resolved.smiles;
+                        ligandName = ligandName || resolved.iupacName || query;
+                    } else {
+                        // Allow direct SMILES fallback in batch list if user typed SMILES directly
+                        smiles = query;
+                        ligandName = ligandName || query;
+                    }
+                }
+
+                if (!smiles) continue;
+                if (seenSmiles.has(smiles)) continue;
+                seenSmiles.add(smiles);
+                resolvedLigands.push({ smiles, ligandName: ligandName || smiles, originalQuery: query || ligandName });
+            }
+
+            if (resolvedLigands.length === 0) {
+                return res.status(400).json({ error: 'No valid ligands found in batch input' });
+            }
+
+            const batchRes = await runBatchMolecularDocking({
+                ligands: resolvedLigands,
+                seqHash: typeof req.body?.seqHash === 'string' ? req.body.seqHash.trim() : null,
+                centerOffset: req.body?.centerOffset || { x: 0, y: 0, z: 0 },
+                isAlphaFold: Boolean(req.body?.isAlphaFold),
+                fallbackStructure: req.body?.fallbackStructure || null,
+            });
+
+            res.set('Cache-Control', 'no-store');
+            return res.json({
+                ...batchRes,
+                errors: [...resolveErrors, ...(batchRes.errors || [])],
+            });
+        } catch (err) {
+            return res.status(400).json({
+                error: err?.message || 'Unable to complete batch virtual screening',
             });
         }
     });

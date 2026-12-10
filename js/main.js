@@ -77,6 +77,14 @@ const openFastaBtn = document.getElementById('openFastaBtn');
 const exportMenuBtn = document.getElementById('exportMenuBtn');
 const exportMenu = document.getElementById('exportMenu');
 const fastaModalBackdrop = document.getElementById('fastaModalBackdrop');
+
+// Virtual Screening Ranking Panel elements
+const screeningPanel = document.getElementById('screeningPanel');
+const screeningCountBadge = document.getElementById('screeningCountBadge');
+const screeningList = document.getElementById('screeningList');
+const exportScreeningCsvBtn = document.getElementById('exportScreeningCsvBtn');
+const toggleScreeningPanelBtn = document.getElementById('toggleScreeningPanelBtn');
+const clearScreeningBtn = document.getElementById('clearScreeningBtn');
 const closeFastaModalBtn = document.getElementById('closeFastaModalBtn');
 const cancelFastaBtn = document.getElementById('cancelFastaBtn');
 const submitFastaBtn = document.getElementById('submitFastaBtn');
@@ -112,6 +120,10 @@ let activeProteinTab = 'docking'; // 'docking' | 'summary' | 'sequence'
 let activeDockResult = null;
 let activeDockPoseIdx = 0;
 let isDocking = false;
+let activeDockNotice = null; // { text, isError }
+let batchInputExpanded = false;
+let batchInputDraft = '';
+let screeningResults = []; // Ranked array of dock results compared on current protein
 let geminiModels = [
     { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
     { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
@@ -774,10 +786,14 @@ function renderProteinSequenceTab(protein) {
 
 function renderProteinDockingTab(protein) {
     rightPanelTitle.textContent = 'Molecular Docking';
-    if (protein.isSchematicFallback && protein.notice && !isDocking) {
-        setReceptorStatus(protein.notice);
-    } else if (!isDocking) {
-        setReceptorStatus(null);
+    if (!isDocking) {
+        if (activeDockNotice) {
+            setReceptorStatus(activeDockNotice.text, { isError: activeDockNotice.isError });
+        } else if (protein.isSchematicFallback && protein.notice) {
+            setReceptorStatus(protein.notice);
+        } else {
+            setReceptorStatus(null);
+        }
     }
 
     receptorList.innerHTML = '';
@@ -851,6 +867,74 @@ function renderProteinDockingTab(protein) {
         pickerList.appendChild(chip);
     }
     section.appendChild(pickerList);
+
+    // 2b. Batch Virtual Screening Multi-Ligand Box
+    const batchCard = document.createElement('div');
+    batchCard.className = 'batch-card';
+
+    const batchHead = document.createElement('div');
+    batchHead.className = 'batch-head';
+    const batchTitle = document.createElement('span');
+    batchTitle.className = 'dock-sub-title';
+    batchTitle.textContent = 'Batch Virtual Screening';
+
+    const batchToggle = document.createElement('button');
+    batchToggle.type = 'button';
+    batchToggle.className = 'batch-toggle-btn';
+    batchToggle.textContent = batchInputExpanded ? 'Hide' : 'Compare Multiple ▾';
+    batchToggle.addEventListener('click', () => {
+        batchInputExpanded = !batchInputExpanded;
+        renderProteinDockingTab(protein);
+    });
+    batchHead.appendChild(batchTitle);
+    batchHead.appendChild(batchToggle);
+    batchCard.appendChild(batchHead);
+
+    if (batchInputExpanded) {
+        const ta = document.createElement('textarea');
+        ta.className = 'batch-textarea';
+        ta.placeholder = 'One IUPAC name or SMILES per line:\ndopamine\nclozapine\namphetamine\ncaffeine';
+        ta.value = batchInputDraft;
+        ta.disabled = isDocking;
+        ta.addEventListener('input', () => { batchInputDraft = ta.value; });
+        batchCard.appendChild(ta);
+
+        const qRow = document.createElement('div');
+        qRow.className = 'batch-quick-row';
+
+        const fromHistBtn = document.createElement('button');
+        fromHistBtn.type = 'button';
+        fromHistBtn.className = 'batch-fill-btn';
+        fromHistBtn.textContent = '+ From History';
+        fromHistBtn.disabled = isDocking || historyItems.length === 0;
+        fromHistBtn.addEventListener('click', () => {
+            batchInputDraft = historyItems.slice(0, 12).map((it) => it.iupacName || it.name || it.smiles).join('\n');
+            ta.value = batchInputDraft;
+        });
+
+        const cnsBtn = document.createElement('button');
+        cnsBtn.type = 'button';
+        cnsBtn.className = 'batch-fill-btn';
+        cnsBtn.textContent = '+ CNS Panel';
+        cnsBtn.disabled = isDocking;
+        cnsBtn.addEventListener('click', () => {
+            batchInputDraft = ['dopamine', 'clozapine', 'amphetamine', 'serotonin', 'caffeine'].join('\n');
+            ta.value = batchInputDraft;
+        });
+
+        const runBatchBtn = document.createElement('button');
+        runBatchBtn.type = 'button';
+        runBatchBtn.className = 'batch-run-btn';
+        runBatchBtn.disabled = isDocking;
+        runBatchBtn.textContent = isDocking ? 'Screening...' : 'Run Batch Screen';
+        runBatchBtn.addEventListener('click', () => runBatchScreeningRequest(ta.value));
+
+        qRow.appendChild(fromHistBtn);
+        qRow.appendChild(cnsBtn);
+        qRow.appendChild(runBatchBtn);
+        batchCard.appendChild(qRow);
+    }
+    section.appendChild(batchCard);
 
     // 3. Docking Results Card (if a docking run completed)
     if (activeDockResult && activeDockResult.poses?.length > 0) {
@@ -998,6 +1082,7 @@ async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName 
     if (!activeProteinData || isDocking) return;
 
     isDocking = true;
+    activeDockNotice = null;
     setReceptorStatus(`Running Molecular Docking (${ligandName || iupacQuery || smiles})...`);
     renderProteinDockingTab(activeProteinData);
 
@@ -1045,18 +1130,219 @@ async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName 
         activeDockPoseIdx = 0;
         aiPromptPreviewText = '';
         aiPromptPreviewVisible = false;
+        upsertScreeningResult(data);
         if (data.poses?.length > 0) {
             renderer.setDockedPose(data.poses[0], { focusPocket: true });
         }
         setReceptorStatus(null);
     } catch (err) {
-        setReceptorStatus(err.message || 'Unable to complete docking', { isError: true });
+        activeDockNotice = { text: err.message || 'Unable to complete docking', isError: true };
+        setReceptorStatus(activeDockNotice.text, { isError: true });
     } finally {
         isDocking = false;
         if (activeProteinData && currentViewKind === 'protein') {
             renderProteinRightPanel(activeProteinData);
         }
     }
+}
+
+// --- Batch Virtual Screening & Ranked Comparison Leaderboard ---
+
+function upsertScreeningResult(dockData) {
+    if (!dockData || !dockData.poses?.length) return;
+    const bestScore = dockData.poses[0].score;
+    const entry = {
+        ...dockData,
+        bestScore,
+    };
+    const filtered = screeningResults.filter((r) => r.ligandSmiles !== entry.ligandSmiles);
+    screeningResults = [...filtered, entry].sort((a, b) => a.bestScore - b.bestScore);
+    screeningResults.forEach((r, idx) => { r.screenRank = idx + 1; });
+    renderScreeningLeaderboard();
+}
+
+function selectScreenedLigand(entry) {
+    if (!entry || !entry.poses?.length || !activeProteinData) return;
+    activeDockResult = entry;
+    activeDockPoseIdx = 0;
+    activeAiError = null;
+    aiPromptPreviewText = '';
+    aiPromptPreviewVisible = false;
+    renderer.setDockedPose(entry.poses[0], { focusPocket: true });
+    renderScreeningLeaderboard();
+    renderProteinRightPanel(activeProteinData);
+}
+
+function renderScreeningLeaderboard() {
+    if (currentViewKind !== 'protein' || screeningResults.length === 0) {
+        screeningPanel.style.display = 'none';
+        return;
+    }
+
+    screeningPanel.style.display = 'flex';
+    screeningCountBadge.textContent = `${screeningResults.length} hit${screeningResults.length === 1 ? '' : 's'}`;
+    screeningList.innerHTML = '';
+
+    // Scale relative bar lengths against best (most negative) score
+    const scores = screeningResults.map((r) => r.bestScore);
+    const best = Math.min(...scores);
+    const worst = Math.max(...scores);
+
+    for (const item of screeningResults) {
+        const pose0 = item.poses?.[0];
+        const counts = pose0?.counts || { hbond: 0, saltBridge: 0, hydrophobic: 0 };
+        const isActive = activeDockResult && activeDockResult.ligandSmiles === item.ligandSmiles;
+
+        let barPct = 85;
+        if (best < 0) {
+            if (Math.abs(worst - best) < 0.01) {
+                barPct = 100;
+            } else {
+                // Most negative score -> 100%, weaker -> proportional down to 18%
+                barPct = Math.max(18, Math.min(100, Math.round((item.bestScore / best) * 100)));
+            }
+        }
+
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = `screening-row${isActive ? ' active' : ''}`;
+        row.title = `#${item.screenRank} ${item.ligandName} (${item.bestScore.toFixed(2)} ${pose0?.unit || 'kcal/mol'})`;
+
+        const rankCls = item.screenRank <= 3 ? ` rank-${item.screenRank}` : '';
+        const topRes = (pose0?.contactResidues || []).slice(0, 2).map((r) => r.residueLabel).join(', ');
+
+        row.innerHTML = `
+            <div class="screening-row-top">
+                <div class="screening-name-wrap">
+                    <span class="screening-rank${rankCls}">#${item.screenRank}</span>
+                    <span class="screening-ligand-name">${escapeHtml(item.ligandName)}</span>
+                </div>
+                <span class="screening-score">${item.bestScore.toFixed(2)}</span>
+            </div>
+            <div class="screening-bar-track">
+                <div class="screening-bar-fill${rankCls}" style="width:${barPct}%"></div>
+            </div>
+            <div class="screening-row-sub">
+                <span>H:${counts.hbond} S:${counts.saltBridge} Φ:${counts.hydrophobic}</span>
+                <span>${escapeHtml(topRes || 'pocket')}</span>
+            </div>
+        `;
+
+        row.addEventListener('click', () => selectScreenedLigand(item));
+        screeningList.appendChild(row);
+    }
+}
+
+async function runBatchScreeningRequest(rawText) {
+    if (!activeProteinData || isDocking) return;
+
+    const entries = String(rawText || '')
+        .split(/[\r\n,]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+    if (entries.length === 0) {
+        setReceptorStatus('Enter at least 1 IUPAC name or SMILES in the batch box.', { isError: true });
+        return;
+    }
+
+    // Match against SQLite history first so known entries skip network resolution
+    const items = entries.slice(0, 20).map((q) => {
+        const hit = historyItems.find(
+            (h) => (h.iupacName && h.iupacName.toLowerCase() === q.toLowerCase()) ||
+                   (h.name && h.name.toLowerCase() === q.toLowerCase()) ||
+                   h.smiles === q
+        );
+        if (hit) {
+            return { smiles: hit.smiles, ligandName: hit.iupacName || hit.name || hit.smiles };
+        }
+        return { query: q };
+    });
+
+    isDocking = true;
+    activeDockNotice = null;
+    setReceptorStatus(`Running Batch Virtual Screening (${items.length} ligands)...`);
+    renderProteinDockingTab(activeProteinData);
+
+    try {
+        const res = await fetch('/api/dock/batch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                items,
+                seqHash: activeProteinData.seqHash,
+                centerOffset: activeProteinData.structure?.centerOffset || { x: 0, y: 0, z: 0 },
+                isAlphaFold: Boolean(activeProteinData.structure?.hasPlddt),
+                fallbackStructure: activeProteinData.structure || null,
+            }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        if (!data.results || data.results.length === 0) {
+            throw new Error('None of the provided ligands could be docked. Please check the names or SMILES.');
+        }
+
+        // Merge all batch results into the ranked comparison leaderboard
+        for (const r of data.results) {
+            upsertScreeningResult(r);
+        }
+
+        // Display the #1 top-ranked hit immediately in 3D
+        const topHit = screeningResults[0];
+        activeDockResult = topHit;
+        activeDockPoseIdx = 0;
+        aiPromptPreviewText = '';
+        aiPromptPreviewVisible = false;
+        if (topHit?.poses?.length > 0) {
+            renderer.setDockedPose(topHit.poses[0], { focusPocket: true });
+        }
+
+        if (data.errors && data.errors.length > 0) {
+            const failedList = data.errors.map((e) => e.query).join(', ');
+            activeDockNotice = { text: `Screened ${data.succeeded}/${data.totalRequested} ligands (${data.elapsedMs} ms). Skipped: ${failedList}`, isError: false };
+        } else {
+            activeDockNotice = { text: `Batch complete: ranked ${data.succeeded} ligands in ${data.elapsedMs} ms.`, isError: false };
+        }
+    } catch (err) {
+        activeDockNotice = { text: err.message || 'Batch screening failed', isError: true };
+    } finally {
+        isDocking = false;
+        if (activeProteinData && currentViewKind === 'protein') {
+            renderScreeningLeaderboard();
+            renderProteinRightPanel(activeProteinData);
+        }
+    }
+}
+
+function exportScreeningCSV() {
+    if (screeningResults.length === 0) return;
+    const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = [
+        ['Rank', 'Ligand', 'SMILES', 'BestScore', 'Unit', 'HBonds', 'SaltBridges', 'Hydrophobic', 'TopResidues', 'Engine', 'Pocket'].join(','),
+    ];
+    for (const r of screeningResults) {
+        const p0 = r.poses?.[0];
+        const c = p0?.counts || { hbond: 0, saltBridge: 0, hydrophobic: 0 };
+        const topRes = (p0?.contactResidues || []).slice(0, 5).map((x) => x.residueLabel).join('; ');
+        rows.push([
+            r.screenRank,
+            esc(r.ligandName),
+            esc(r.ligandSmiles),
+            r.bestScore.toFixed(2),
+            esc(p0?.unit || 'kcal/mol'),
+            c.hbond,
+            c.saltBridge,
+            c.hydrophobic,
+            esc(topRes),
+            esc(r.engine),
+            esc(r.pocket?.source || ''),
+        ].join(','));
+    }
+    const slug = makeSafeFileSlug(activeProteinData?.pdbId || activeProteinData?.name, 'protein');
+    triggerFileDownload(rows.join('\n') + '\n', `${slug}-virtual-screening.csv`, 'text/csv;charset=utf-8');
 }
 
 // --- Gemini AI Summary Tab ---
@@ -1452,15 +1738,18 @@ function applyImportedProtein(data, rawFastaText = null) {
     updateProteinInfoPanel(data);
 
     // If an imported .pdb contained a docked ligand complex, restore the full docked complex!
+    screeningResults = [];
     if (data.restoredDocking && data.restoredDocking.poses?.length > 0) {
         activeDockResult = data.restoredDocking;
         activeDockPoseIdx = 0;
         activeProteinTab = 'docking';
+        upsertScreeningResult(data.restoredDocking);
         renderer.setDockedPose(data.restoredDocking.poses[0], { focusPocket: true });
     } else {
         activeDockResult = null;
         activeDockPoseIdx = 0;
         activeProteinTab = 'docking';
+        renderScreeningLeaderboard();
     }
 
     renderProteinRightPanel(data);
@@ -1482,6 +1771,8 @@ function applyImportedMolecule(data) {
     };
     activeProteinData = null;
     activeDockResult = null;
+    screeningResults = [];
+    renderScreeningLeaderboard();
     iupacInput.value = displayName;
 
     renderer.setMolecule(molecule3D, true);
@@ -1802,6 +2093,8 @@ async function renderFromSmiles(smilesStr, { iupacName = null, name = null, sour
     };
     activeProteinData = null;
     activeDockResult = null;
+    screeningResults = [];
+    renderScreeningLeaderboard();
     iupacInput.value = finalIupac;
 
     renderer.setMolecule(molecule3D, true);
@@ -1873,6 +2166,25 @@ toggleReceptorPanelBtn.addEventListener('click', () => {
     const collapsed = receptorPanel.classList.toggle('collapsed');
     toggleReceptorPanelBtn.textContent = collapsed ? '+' : '−';
 });
+
+toggleScreeningPanelBtn.addEventListener('click', () => {
+    const collapsed = screeningPanel.classList.toggle('collapsed');
+    toggleScreeningPanelBtn.textContent = collapsed ? '+' : '−';
+});
+
+clearScreeningBtn.addEventListener('click', () => {
+    screeningResults = [];
+    activeDockResult = null;
+    activeDockPoseIdx = 0;
+    renderer.clearDockedPose();
+    if (activeProteinData) renderer.frameProtein(true);
+    renderScreeningLeaderboard();
+    if (activeProteinData && currentViewKind === 'protein') {
+        renderProteinRightPanel(activeProteinData);
+    }
+});
+
+exportScreeningCsvBtn.addEventListener('click', exportScreeningCSV);
 
 proteinRecordSelect.addEventListener('change', () => {
     if (activeFastaText) {

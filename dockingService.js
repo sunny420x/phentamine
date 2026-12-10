@@ -1028,3 +1028,113 @@ export async function runMolecularDocking({
             : 'Preliminary heuristic estimate for educational visualization (install vina + obabel to enable AutoDock Vina)',
     };
 }
+
+/**
+ * Batch Virtual Screening: loads protein heavy atoms and detects the binding pocket ONCE,
+ * then docks all provided ligands into the exact same pocket and returns them ranked by best score.
+ */
+export async function runBatchMolecularDocking({
+    ligands = [], // [{ smiles, ligandName }]
+    seqHash = null,
+    centerOffset = { x: 0, y: 0, z: 0 },
+    isAlphaFold = false,
+    fallbackStructure = null,
+}) {
+    const startedAt = Date.now();
+    if (!Array.isArray(ligands) || ligands.length === 0) {
+        throw new Error('Please provide at least 1 ligand for Batch Virtual Screening');
+    }
+
+    // 1. Load protein heavy atoms ONCE
+    const pdbPath = seqHash ? path.join(PDB_CACHE_DIR, `${seqHash}.pdb`) : null;
+    const hasRealPdb = Boolean(pdbPath && fs.existsSync(pdbPath));
+
+    let proteinData;
+    if (hasRealPdb) {
+        const pdbText = fs.readFileSync(pdbPath, 'utf8');
+        proteinData = extractDockingAtomsFromPDB(pdbText, centerOffset, isAlphaFold);
+    } else if (fallbackStructure?.chains?.length) {
+        proteinData = extractDockingAtomsFromSchematic(fallbackStructure);
+    } else if (seqHash) {
+        const cachedProtein = getProteinCache(seqHash);
+        if (cachedProtein?.structure?.chains?.length) {
+            proteinData = extractDockingAtomsFromSchematic(cachedProtein.structure);
+        }
+    }
+
+    if (!proteinData || !proteinData.atoms?.length) {
+        throw new Error('Protein structure data not found for batch docking. Please import a FASTA/PDB structure first.');
+    }
+
+    // 2. Detect shared binding pocket ONCE for fair side-by-side comparison
+    const pocket = detectBindingPocket(proteinData.atoms, proteinData.coLigandPocket, isAlphaFold);
+    const tools = await checkDockingTools();
+
+    const results = [];
+    const errors = [];
+
+    for (const entry of ligands.slice(0, 20)) {
+        const ligStart = Date.now();
+        try {
+            const ligand = prepareLigandForDocking(entry.smiles);
+            if (ligand.heavyAtoms.length === 0) {
+                throw new Error('Ligand has no heavy atoms');
+            }
+
+            let poses = null;
+            let engine = 'Heuristic Docking (Preliminary)';
+            let isRealVina = false;
+
+            if (tools.vinaReady && hasRealPdb) {
+                try {
+                    poses = await runAutoDockVina(pdbPath, ligand, pocket, centerOffset, proteinData.atoms);
+                    if (poses && poses.length > 0) {
+                        engine = 'AutoDock Vina';
+                        isRealVina = true;
+                    }
+                } catch {
+                    poses = null;
+                }
+            }
+
+            if (!poses) {
+                poses = runHeuristicDocking(ligand, proteinData.atoms, pocket);
+            }
+
+            results.push({
+                engine,
+                isRealVina,
+                vinaInstalled: tools.vinaReady,
+                elapsedMs: Date.now() - ligStart,
+                ligandName: entry.ligandName || entry.smiles,
+                ligandSmiles: ligand.smiles,
+                pocket,
+                poses,
+                bestScore: poses[0]?.score ?? 0,
+                disclaimer: isRealVina
+                    ? 'Binding free energy ΔG computed via AutoDock Vina'
+                    : 'Preliminary heuristic estimate for educational visualization (install vina + obabel to enable AutoDock Vina)',
+            });
+        } catch (err) {
+            errors.push({
+                query: entry.ligandName || entry.smiles || 'Unknown',
+                error: err?.message || 'Docking failed',
+            });
+        }
+    }
+
+    // Rank best (most negative score) first
+    results.sort((a, b) => a.bestScore - b.bestScore);
+    results.forEach((r, idx) => {
+        r.screenRank = idx + 1;
+    });
+
+    return {
+        pocket,
+        elapsedMs: Date.now() - startedAt,
+        totalRequested: ligands.length,
+        succeeded: results.length,
+        results,
+        errors,
+    };
+}

@@ -94,41 +94,61 @@
             </nav>
         </header>
 
-        <!-- Molecular Information Panel -->
-        <aside class="info-card glass-panel" aria-label="Molecule Information">
-            <div class="info-header">
-                <div class="mol-name-row">
-                    <span id="molTitle" class="mol-title">—</span>
-                    <span id="molCategory" class="mol-category" style="display: none;"></span>
+        <!-- Left Column: Screening Ranking Leaderboard + Molecular/Protein Info -->
+        <div class="left-column">
+            <aside id="screeningPanel" class="screening-card glass-panel" aria-label="Virtual Screening Ranking" style="display: none;">
+                <div class="screening-header">
+                    <div class="receptor-title-group">
+                        <span class="receptor-title">Screening Ranking</span>
+                        <span id="screeningCountBadge" class="receptor-count-badge">0</span>
+                    </div>
+                    <div class="receptor-actions">
+                        <button id="exportScreeningCsvBtn" class="icon-btn icon-btn-text" type="button" title="Export ranking table as CSV">CSV</button>
+                        <button id="toggleScreeningPanelBtn" class="icon-btn" type="button" title="Collapse / expand ranking">−</button>
+                        <button id="clearScreeningBtn" class="icon-btn" type="button" title="Clear screening comparison">×</button>
+                    </div>
                 </div>
-                <div id="molFormula" class="mol-formula">—</div>
-                <div id="molSmilesDisplay" class="mol-smiles-display"></div>
-            </div>
+                <div id="screeningBody" class="screening-body">
+                    <div id="screeningList" class="screening-list"></div>
+                </div>
+            </aside>
 
-            <div class="stats-grid">
-                <div class="stat-box">
-                    <span id="statLabel1" class="stat-label">Molecular Weight</span>
-                    <span id="statWeight" class="stat-value">—</span><span id="statUnit1" class="stat-unit">g/mol</span>
+            <!-- Molecular Information Panel -->
+            <aside class="info-card glass-panel" aria-label="Molecule Information">
+                <div class="info-header">
+                    <div class="mol-name-row">
+                        <span id="molTitle" class="mol-title">—</span>
+                        <span id="molCategory" class="mol-category" style="display: none;"></span>
+                    </div>
+                    <div id="molFormula" class="mol-formula">—</div>
+                    <div id="molSmilesDisplay" class="mol-smiles-display"></div>
                 </div>
-                <div class="stat-box">
-                    <span id="statLabel2" class="stat-label">Atoms</span>
-                    <span id="statAtoms" class="stat-value">—</span>
-                </div>
-                <div class="stat-box">
-                    <span id="statLabel3" class="stat-label">Bonds</span>
-                    <span id="statBonds" class="stat-value">—</span>
-                </div>
-                <div class="stat-box">
-                    <span id="statLabel4" class="stat-label">Rings / Charge</span>
-                    <span id="statRings" class="stat-value">—</span>
-                </div>
-            </div>
 
-            <div class="legend-section">
-                <span id="legendTitle" class="legend-title">Elements (CPK)</span>
-                <div id="legendList" class="legend-list"></div>
-            </div>
-        </aside>
+                <div class="stats-grid">
+                    <div class="stat-box">
+                        <span id="statLabel1" class="stat-label">Molecular Weight</span>
+                        <span id="statWeight" class="stat-value">—</span><span id="statUnit1" class="stat-unit">g/mol</span>
+                    </div>
+                    <div class="stat-box">
+                        <span id="statLabel2" class="stat-label">Atoms</span>
+                        <span id="statAtoms" class="stat-value">—</span>
+                    </div>
+                    <div class="stat-box">
+                        <span id="statLabel3" class="stat-label">Bonds</span>
+                        <span id="statBonds" class="stat-value">—</span>
+                    </div>
+                    <div class="stat-box">
+                        <span id="statLabel4" class="stat-label">Rings / Charge</span>
+                        <span id="statRings" class="stat-value">—</span>
+                    </div>
+                </div>
+
+                <div class="legend-section">
+                    <span id="legendTitle" class="legend-title">Elements (CPK)</span>
+                    <div id="legendList" class="legend-list"></div>
+                </div>
+            </aside>
+        </div>
 
         <!-- Right Receptor Affinity / Protein Sequence Panel -->
         <aside id="receptorPanel" class="receptor-panel glass-panel" aria-label="Receptor Affinity Profile">
