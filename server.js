@@ -72,11 +72,17 @@ export function createApp() {
     app.use('/css', express.static(path.join(__dirname, 'css')));
     app.use('/js', express.static(path.join(__dirname, 'js')));
 
-    // Serve Open Graph social preview image (1280x640 PNG)
+    // Serve Open Graph social preview image (1280x640 PNG) & SVG favicon
     const ogImagePath = path.join(__dirname, 'docs', 'screenshots', 'og-image.png');
+    const faviconPath = path.join(__dirname, 'favicon.svg');
     app.get('/og-image.png', (req, res) => {
         res.set('Cache-Control', 'public, max-age=86400');
         res.sendFile(ogImagePath);
+    });
+    app.get(['/favicon.svg', '/favicon.ico'], (req, res) => {
+        res.type('image/svg+xml');
+        res.set('Cache-Control', 'public, max-age=604800');
+        res.sendFile(faviconPath);
     });
 
     // Render index.html via EJS with server-side database history data
