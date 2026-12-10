@@ -492,14 +492,9 @@ html, body {
     display: flex;
     align-items: center;
     gap: 6px;
-    overflow-x: auto;
+    overflow: hidden;
     padding: 2px 0 4px;
-    scrollbar-width: none;
     pointer-events: auto;
-}
-
-.history-strip::-webkit-scrollbar {
-    display: none;
 }
 
 .history-label {
@@ -512,9 +507,21 @@ html, body {
 }
 
 .history-list {
+    flex: 1 1 auto;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scroll-behavior: smooth;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    padding: 2px 0;
+}
+
+.history-list::-webkit-scrollbar {
+    display: none;
 }
 
 .history-empty {
@@ -539,6 +546,7 @@ html, body {
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
+    flex-shrink: 0;
     transition: all 0.16s ease;
 }
 
@@ -620,6 +628,50 @@ html, body {
     background: rgba(239, 68, 68, 0.22);
     border-color: rgba(248, 113, 113, 0.45);
     color: #fee2e2;
+}
+
+.history-right-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+    margin-left: auto;
+}
+
+.history-scroll-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.history-scroll-btn {
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    border: 1px solid var(--glass-border);
+    background: rgba(15, 23, 42, 0.72);
+    backdrop-filter: blur(10px);
+    color: var(--text-secondary);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
+}
+
+.history-scroll-btn svg {
+    width: 14px;
+    height: 14px;
+}
+
+.history-scroll-btn:hover:not(:disabled) {
+    color: var(--text-primary);
+    background: var(--glass-bg-hover);
+    border-color: var(--glass-border-strong);
+}
+
+.history-scroll-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
 }
 
 /* Left Column: Screening Ranking Leaderboard + Molecular/Protein Info Card */
@@ -4379,4 +4431,16 @@ html, body {
 
 :root[data-theme="light"] .share-link-btn.copied .share-btn-icon {
     color: #059669;
+}
+
+:root[data-theme="light"] .history-scroll-btn {
+    background: rgba(255, 255, 255, 0.9);
+    border-color: rgba(15, 23, 42, 0.14);
+    color: #334155;
+}
+
+:root[data-theme="light"] .history-scroll-btn:hover:not(:disabled) {
+    background: rgba(241, 245, 249, 0.98);
+    border-color: rgba(15, 23, 42, 0.28);
+    color: #0f172a;
 }

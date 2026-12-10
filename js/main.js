@@ -32,6 +32,9 @@ const errorBanner = document.getElementById('errorBanner');
 const errorText = document.getElementById('errorText');
 const historyContainer = document.getElementById('historyContainer');
 const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+const historyScrollGroup = document.getElementById('historyScrollGroup');
+const historyScrollLeftBtn = document.getElementById('historyScrollLeftBtn');
+const historyScrollRightBtn = document.getElementById('historyScrollRightBtn');
 
 const molTitle = document.getElementById('molTitle');
 const molCategory = document.getElementById('molCategory');
@@ -3041,6 +3044,30 @@ function buildExportMenuItems() {
     }
 }
 
+function updateHistoryScrollControls() {
+    if (!historyContainer || !historyScrollGroup) return;
+    const maxScroll = Math.max(0, historyContainer.scrollWidth - historyContainer.clientWidth);
+    const hasOverflow = maxScroll > 2;
+    historyScrollGroup.style.display = hasOverflow ? 'inline-flex' : 'none';
+    if (!hasOverflow) return;
+
+    if (historyScrollLeftBtn) {
+        historyScrollLeftBtn.disabled = historyContainer.scrollLeft <= 1;
+    }
+    if (historyScrollRightBtn) {
+        historyScrollRightBtn.disabled = historyContainer.scrollLeft >= maxScroll - 2;
+    }
+}
+
+function scrollHistoryBy(direction) {
+    if (!historyContainer) return;
+    const step = Math.max(180, Math.round(historyContainer.clientWidth * 0.65));
+    historyContainer.scrollBy({
+        left: direction * step,
+        behavior: 'smooth',
+    });
+}
+
 function renderHistoryPills() {
     historyContainer.innerHTML = '';
 
@@ -3050,6 +3077,7 @@ function renderHistoryPills() {
         hint.className = 'history-empty';
         hint.textContent = t('historyUnavailable');
         historyContainer.appendChild(hint);
+        updateHistoryScrollControls();
         return;
     }
 
@@ -3059,6 +3087,7 @@ function renderHistoryPills() {
         empty.className = 'history-empty';
         empty.textContent = t('historyEmpty');
         historyContainer.appendChild(empty);
+        updateHistoryScrollControls();
         return;
     }
 
@@ -3112,6 +3141,8 @@ function renderHistoryPills() {
         pill.appendChild(delBtn);
         historyContainer.appendChild(pill);
     }
+
+    requestAnimationFrame(updateHistoryScrollControls);
 }
 
 async function renderFromSmiles(
@@ -3443,6 +3474,19 @@ searchForm.addEventListener('submit', (e) => {
 clearHistoryBtn.addEventListener('click', () => {
     clearAllHistory();
 });
+
+historyScrollLeftBtn?.addEventListener('click', () => scrollHistoryBy(-1));
+historyScrollRightBtn?.addEventListener('click', () => scrollHistoryBy(1));
+historyContainer?.addEventListener('scroll', updateHistoryScrollControls, { passive: true });
+historyContainer?.addEventListener('wheel', (e) => {
+    if (!historyContainer || historyContainer.scrollWidth <= historyContainer.clientWidth + 2) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.preventDefault();
+        historyContainer.scrollLeft += e.deltaY;
+        updateHistoryScrollControls();
+    }
+}, { passive: false });
+window.addEventListener('resize', updateHistoryScrollControls);
 
 function setReceptorPanelCollapsed(collapsed) {
     receptorPanel.classList.toggle('collapsed', collapsed);

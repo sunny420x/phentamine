@@ -147,9 +147,23 @@
                         <% }); %>
                     <% } %>
                 </div>
-                <button id="clearHistoryBtn" class="history-clear-btn" type="button" title="Clear all history" data-i18n="clearAll" style="<%= historyItems && historyItems.length > 0 ? '' : 'display: none;' %>">
-                    Clear All
-                </button>
+                <div class="history-right-controls">
+                    <button id="clearHistoryBtn" class="history-clear-btn" type="button" title="Clear all history" data-i18n="clearAll" style="<%= historyItems && historyItems.length > 0 ? '' : 'display: none;' %>">
+                        Clear All
+                    </button>
+                    <div id="historyScrollGroup" class="history-scroll-group" style="display: none;">
+                        <button id="historyScrollLeftBtn" class="history-scroll-btn" type="button" title="Scroll history left" aria-label="Scroll history left">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <polyline points="15 18 9 12 15 6"></polyline>
+                            </svg>
+                        </button>
+                        <button id="historyScrollRightBtn" class="history-scroll-btn" type="button" title="Scroll history right" aria-label="Scroll history right">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <polyline points="9 18 15 12 9 6"></polyline>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
             </nav>
         </header>
 
