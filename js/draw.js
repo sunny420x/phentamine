@@ -34,9 +34,47 @@ const RING_SPECS = {
     cyclopropane: { sides: 3, aromatic: false },
 };
 
+const STRAIGHT_ARROW_TOOLS = new Set([
+    'arrow-right',
+    'arrow-left',
+    'arrow-eq',
+    'arrow-res',
+    'arrow-retro',
+    'arrow-no',
+]);
+
+const SYMBOL_TOOLS = new Set(['sym-plus', 'sym-heat', 'sym-hv']);
+
+const SCHEME_ONLY_TOOLS = new Set([
+    ...STRAIGHT_ARROW_TOOLS,
+    ...SYMBOL_TOOLS,
+    'arrow-curved',
+    'text',
+    'bracket',
+]);
+
+const SUBSCRIPT_DIGITS = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉'];
+
 // DOM Elements
 const canvas = document.getElementById('drawCanvas');
 const ctx = canvas.getContext('2d');
+const drawWorkspace = document.getElementById('drawWorkspace');
+const brandSubtitleEl = document.querySelector('.brand-text span');
+const schemeModeBtn = document.getElementById('schemeModeBtn');
+const schemeToolsSection = document.getElementById('schemeToolsSection');
+const schemeTipBar = document.getElementById('schemeTipBar');
+const exportPngBtn = document.getElementById('exportPngBtn');
+
+const schemeTextEditor = document.getElementById('schemeTextEditor');
+const schemeTextInput = document.getElementById('schemeTextInput');
+const schemeTextCancelBtn = document.getElementById('schemeTextCancelBtn');
+const schemeTextApplyBtn = document.getElementById('schemeTextApplyBtn');
+const schemeArrowEditor = document.getElementById('schemeArrowEditor');
+const schemeArrowAboveInput = document.getElementById('schemeArrowAbove');
+const schemeArrowBelowInput = document.getElementById('schemeArrowBelow');
+const schemeArrowCancelBtn = document.getElementById('schemeArrowCancelBtn');
+const schemeArrowApplyBtn = document.getElementById('schemeArrowApplyBtn');
+
 const toolButtons = document.querySelectorAll('[data-tool]');
 const elementButtons = document.querySelectorAll('[data-element]');
 const langButtons = document.querySelectorAll('.lang-btn');
@@ -65,23 +103,30 @@ let viewZoom = 1.0;
 let viewPanX = 0;
 let viewPanY = 0;
 
-// Graph State
+// Graph & Synthetic Scheme State
+let isSchemeMode = false;
 let atoms = []; // [{ id, x, y, element, charge }]
 let bonds = []; // [{ from, to, order }]
 let nextAtomId = 1;
+let schemeItems = []; // [{ id, kind, ... }]
+let nextSchemeId = 1;
 let undoStack = [];
 let redoStack = [];
 
 // Active Tool State
-let activeTool = 'bond-1'; // 'bond-1' | 'bond-2' | 'bond-3' | 'benzene' | 'cyclohexane' | 'cyclopentane' | 'cyclobutane' | 'cyclopropane' | 'element' | 'charge-plus' | 'charge-minus' | 'select' | 'erase'
+let activeTool = 'bond-1';
 let activeElement = 'C';
 
 // Pointer & Interaction State
 let hoverAtom = null;
 let hoverBond = null;
+let hoverSchemeItem = null;
+let hoverSchemeHandle = null; // { item, handle: 'start'|'end'|'tl'|'br' }
 let pointerPos = { x: 0, y: 0 };
 let pointerInside = false;
-let dragState = null; // { mode: 'bond'|'move'|'pan', ... }
+let dragState = null; // { mode: 'bond'|'move'|'move-component'|'move-scheme'|'resize-scheme'|'draw-arrow'|'draw-curved'|'draw-bracket'|'pan', ... }
+let activeEditorContext = null; // { kind: 'text'|'bracket-label'|'arrow', item, x, y, isNew }
+let lastArrowEditorField = null;
 let currentSmiles = '';
 let iupacManualEdited = false;
 let lastResolvedIupac = '';
@@ -95,6 +140,8 @@ function snapshotGraph() {
         atoms: atoms.map((a) => ({ ...a })),
         bonds: bonds.map((b) => ({ ...b })),
         nextAtomId,
+        schemeItems: schemeItems.map((s) => ({ ...s })),
+        nextSchemeId,
     };
 }
 
@@ -106,9 +153,12 @@ function pushUndo() {
 }
 
 function restoreSnapshot(snap) {
+    closeInlineEditors();
     atoms = snap.atoms.map((a) => ({ ...a }));
     bonds = snap.bonds.map((b) => ({ ...b }));
     nextAtomId = snap.nextAtomId;
+    schemeItems = (snap.schemeItems || []).map((s) => ({ ...s }));
+    nextSchemeId = snap.nextSchemeId || 1;
     onGraphChanged();
 }
 
@@ -466,6 +516,183 @@ function screenToWorld(sx, sy) {
     };
 }
 
+function worldToScreen(wx, wy) {
+    return {
+        x: wx * viewZoom + viewPanX,
+        y: wy * viewZoom + viewPanY,
+    };
+}
+
+function formatChemText(raw) {
+    if (!raw) return '';
+    return String(raw).replace(/([A-Za-z\)])(\d+)/g, (_, prefix, digits) => {
+        const sub = digits.replace(/\d/g, (d) => SUBSCRIPT_DIGITS[Number(d)] || d);
+        return prefix + sub;
+    });
+}
+
+function getConnectedComponentAtoms(startAtomId) {
+    const visited = new Set([startAtomId]);
+    const queue = [startAtomId];
+    while (queue.length > 0) {
+        const cur = queue.shift();
+        for (const b of bonds) {
+            let nb = null;
+            if (b.from === cur) nb = b.to;
+            else if (b.to === cur) nb = b.from;
+            if (nb !== null && !visited.has(nb)) {
+                visited.add(nb);
+                queue.push(nb);
+            }
+        }
+    }
+    return atoms.filter((a) => visited.has(a.id));
+}
+
+function getCurvedArrowControlPoint(item) {
+    const mx = (item.x1 + item.x2) / 2;
+    const my = (item.y1 + item.y2) / 2;
+    const dx = item.x2 - item.x1;
+    const dy = item.y2 - item.y1;
+    const len = Math.hypot(dx, dy) || 1;
+    const bend = (item.bend ?? 0.36) * len;
+    return {
+        cx: mx - (dy / len) * bend,
+        cy: my + (dx / len) * bend,
+    };
+}
+
+function getSchemeTextMetrics(item, targetCtx = ctx) {
+    const lines = String(item.text || '').split('\n');
+    targetCtx.save();
+    targetCtx.font = '600 14.5px Inter, "IBM Plex Sans Thai", sans-serif';
+    let maxW = 24;
+    for (const ln of lines) {
+        const w = targetCtx.measureText(formatChemText(ln)).width;
+        if (w > maxW) maxW = w;
+    }
+    targetCtx.restore();
+    const lineH = 19;
+    return {
+        width: maxW + 14,
+        height: Math.max(24, lines.length * lineH + 8),
+        lineH,
+        lines,
+    };
+}
+
+function findSchemeHandleNear(x, y, maxDist = 11 / viewZoom) {
+    for (let i = schemeItems.length - 1; i >= 0; i--) {
+        const item = schemeItems[i];
+        if (STRAIGHT_ARROW_TOOLS.has(item.kind) || item.kind === 'arrow-curved') {
+            if (Math.hypot(x - item.x1, y - item.y1) <= maxDist) return { item, handle: 'start' };
+            if (Math.hypot(x - item.x2, y - item.y2) <= maxDist) return { item, handle: 'end' };
+        } else if (item.kind === 'bracket') {
+            if (Math.hypot(x - item.x1, y - item.y1) <= maxDist) return { item, handle: 'start' };
+            if (Math.hypot(x - item.x2, y - item.y2) <= maxDist) return { item, handle: 'end' };
+        }
+    }
+    return null;
+}
+
+function findSchemeItemNear(x, y, pad = 12 / viewZoom) {
+    for (let i = schemeItems.length - 1; i >= 0; i--) {
+        const item = schemeItems[i];
+        if (SYMBOL_TOOLS.has(item.kind)) {
+            if (Math.hypot(x - item.x, y - item.y) <= Math.max(16, pad)) return item;
+        } else if (item.kind === 'text') {
+            const m = getSchemeTextMetrics(item);
+            if (
+                x >= item.x - m.width / 2 - 4 &&
+                x <= item.x + m.width / 2 + 4 &&
+                y >= item.y - m.height / 2 - 4 &&
+                y <= item.y + m.height / 2 + 4
+            ) {
+                return item;
+            }
+        } else if (STRAIGHT_ARROW_TOOLS.has(item.kind)) {
+            const d = pointToSegmentDist(x, y, item.x1, item.y1, item.x2, item.y2);
+            if (d <= Math.max(11, pad)) return item;
+            // Also allow hitting attached above/below text region near midpoint
+            if (item.above || item.below) {
+                const mx = (item.x1 + item.x2) / 2;
+                const my = (item.y1 + item.y2) / 2;
+                if (Math.hypot(x - mx, y - my) <= 30) return item;
+            }
+        } else if (item.kind === 'arrow-curved') {
+            const { cx, cy } = getCurvedArrowControlPoint(item);
+            let minD = Infinity;
+            let px = item.x1;
+            let py = item.y1;
+            for (let s = 1; s <= 12; s++) {
+                const t = s / 12;
+                const mt = 1 - t;
+                const nx = mt * mt * item.x1 + 2 * mt * t * cx + t * t * item.x2;
+                const ny = mt * mt * item.y1 + 2 * mt * t * cy + t * t * item.y2;
+                const d = pointToSegmentDist(x, y, px, py, nx, ny);
+                if (d < minD) minD = d;
+                px = nx;
+                py = ny;
+            }
+            if (minD <= Math.max(11, pad)) return item;
+        } else if (item.kind === 'bracket') {
+            const lx = Math.min(item.x1, item.x2);
+            const rx = Math.max(item.x1, item.x2);
+            const ty = Math.min(item.y1, item.y2);
+            const by = Math.max(item.y1, item.y2);
+            const dLeft = pointToSegmentDist(x, y, lx, ty, lx, by);
+            const dRight = pointToSegmentDist(x, y, rx, ty, rx, by);
+            const dTopL = pointToSegmentDist(x, y, lx, ty, lx + 14, ty);
+            const dBotL = pointToSegmentDist(x, y, lx, by, lx + 14, by);
+            const dTopR = pointToSegmentDist(x, y, rx - 14, ty, rx, ty);
+            const dBotR = pointToSegmentDist(x, y, rx - 14, by, rx, by);
+            if (Math.min(dLeft, dRight, dTopL, dBotL, dTopR, dBotR) <= Math.max(11, pad)) {
+                return item;
+            }
+        }
+    }
+    return null;
+}
+
+function getAllContentBounds() {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    const expand = (x, y) => {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+    };
+    for (const a of atoms) {
+        expand(a.x - 16, a.y - 16);
+        expand(a.x + 16, a.y + 16);
+    }
+    for (const item of schemeItems) {
+        if (SYMBOL_TOOLS.has(item.kind)) {
+            expand(item.x - 18, item.y - 18);
+            expand(item.x + 18, item.y + 18);
+        } else if (item.kind === 'text') {
+            const m = getSchemeTextMetrics(item);
+            expand(item.x - m.width / 2, item.y - m.height / 2);
+            expand(item.x + m.width / 2, item.y + m.height / 2);
+        } else if (STRAIGHT_ARROW_TOOLS.has(item.kind) || item.kind === 'arrow-curved' || item.kind === 'bracket') {
+            expand(item.x1 - 12, item.y1 - 12);
+            expand(item.x2 + 12, item.y2 + 12);
+            if (item.kind === 'arrow-curved') {
+                const { cx, cy } = getCurvedArrowControlPoint(item);
+                expand(cx, cy);
+            }
+            if (item.above || item.below) {
+                const mx = (item.x1 + item.x2) / 2;
+                const my = (item.y1 + item.y2) / 2;
+                expand(mx - 60, my - 34);
+                expand(mx + 60, my + 34);
+            }
+        }
+    }
+    if (!Number.isFinite(minX)) return null;
+    return { minX, maxX, minY, maxY };
+}
+
 function zoomAtScreenPoint(nextZoom, anchorX, anchorY) {
     const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
     if (Math.abs(clamped - viewZoom) < 0.001) return;
@@ -493,7 +720,8 @@ function resetCanvasZoom() {
 function centerGraphOnCanvas() {
     const w = canvas.clientWidth || 800;
     const h = canvas.clientHeight || 600;
-    if (atoms.length === 0) {
+    const bounds = getAllContentBounds();
+    if (!bounds) {
         viewZoom = 1.0;
         viewPanX = 0;
         viewPanY = 0;
@@ -501,13 +729,7 @@ function centerGraphOnCanvas() {
         draw();
         return;
     }
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const a of atoms) {
-        if (a.x < minX) minX = a.x;
-        if (a.x > maxX) maxX = a.x;
-        if (a.y < minY) minY = a.y;
-        if (a.y > maxY) maxY = a.y;
-    }
+    const { minX, maxX, minY, maxY } = bounds;
     const graphW = Math.max(80, maxX - minX + 120);
     const graphH = Math.max(80, maxY - minY + 120);
     const fitZoom = Math.min(1.0, (w - 40) / graphW, (h - 40) / graphH);
@@ -534,6 +756,10 @@ function setSaveNotice(msg, type = 'info') {
 }
 
 function onGraphChanged() {
+    if (isSchemeMode) {
+        draw();
+        return;
+    }
     currentSmiles = graphToSMILES(atoms, bonds);
     if (smilesOutput) {
         smilesOutput.textContent = currentSmiles || '—';
@@ -747,7 +973,7 @@ function findSmallestRingCentroid(bond) {
     return null;
 }
 
-function drawBondLine(a1, a2, order, { color = '#cbd5e1', alpha = 1, dashed = false, ringCentroid = null } = {}) {
+function drawBondLine(a1, a2, order, { color = '#cbd5e1', alpha = 1, dashed = false, ringCentroid = null, targetCtx = ctx } = {}) {
     const dx = a2.x - a1.x;
     const dy = a2.y - a1.y;
     const len = Math.hypot(dx, dy);
@@ -765,12 +991,12 @@ function drawBondLine(a1, a2, order, { color = '#cbd5e1', alpha = 1, dashed = fa
     const x2 = a2.x - ux * trim2;
     const y2 = a2.y - uy * trim2;
 
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.strokeStyle = color;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    if (dashed) ctx.setLineDash([5, 4]);
+    targetCtx.save();
+    targetCtx.globalAlpha = alpha;
+    targetCtx.strokeStyle = color;
+    targetCtx.lineCap = 'round';
+    targetCtx.lineJoin = 'round';
+    if (dashed) targetCtx.setLineDash([5, 4]);
 
     if (order === 2 && ringCentroid) {
         // Classic ACS / ChemDraw ring double bond: full outer bond + inset inner parallel bond toward ring center
@@ -788,45 +1014,380 @@ function drawBondLine(a1, a2, order, { color = '#cbd5e1', alpha = 1, dashed = fa
         const ix2 = a2.x - ux * inset2 + nx * inwardOff;
         const iy2 = a2.y - uy * inset2 + ny * inwardOff;
 
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
+        targetCtx.lineWidth = 2.4;
+        targetCtx.beginPath();
+        targetCtx.moveTo(x1, y1);
+        targetCtx.lineTo(x2, y2);
+        targetCtx.stroke();
 
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(ix1, iy1);
-        ctx.lineTo(ix2, iy2);
-        ctx.stroke();
+        targetCtx.lineWidth = 2.2;
+        targetCtx.beginPath();
+        targetCtx.moveTo(ix1, iy1);
+        targetCtx.lineTo(ix2, iy2);
+        targetCtx.stroke();
     } else if (order === 2) {
-        ctx.lineWidth = 2.2;
+        targetCtx.lineWidth = 2.2;
         const off = 3.5;
-        ctx.beginPath();
-        ctx.moveTo(x1 + nx * off, y1 + ny * off);
-        ctx.lineTo(x2 + nx * off, y2 + ny * off);
-        ctx.moveTo(x1 - nx * off, y1 - ny * off);
-        ctx.lineTo(x2 - nx * off, y2 - ny * off);
-        ctx.stroke();
+        targetCtx.beginPath();
+        targetCtx.moveTo(x1 + nx * off, y1 + ny * off);
+        targetCtx.lineTo(x2 + nx * off, y2 + ny * off);
+        targetCtx.moveTo(x1 - nx * off, y1 - ny * off);
+        targetCtx.lineTo(x2 - nx * off, y2 - ny * off);
+        targetCtx.stroke();
     } else if (order === 3) {
-        ctx.lineWidth = 1.9;
+        targetCtx.lineWidth = 1.9;
         const off = 5.2;
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.moveTo(x1 + nx * off, y1 + ny * off);
-        ctx.lineTo(x2 + nx * off, y2 + ny * off);
-        ctx.moveTo(x1 - nx * off, y1 - ny * off);
-        ctx.lineTo(x2 - nx * off, y2 - ny * off);
-        ctx.stroke();
+        targetCtx.beginPath();
+        targetCtx.moveTo(x1, y1);
+        targetCtx.lineTo(x2, y2);
+        targetCtx.moveTo(x1 + nx * off, y1 + ny * off);
+        targetCtx.lineTo(x2 + nx * off, y2 + ny * off);
+        targetCtx.moveTo(x1 - nx * off, y1 - ny * off);
+        targetCtx.lineTo(x2 - nx * off, y2 - ny * off);
+        targetCtx.stroke();
     } else {
-        ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
+        targetCtx.lineWidth = 2.4;
+        targetCtx.beginPath();
+        targetCtx.moveTo(x1, y1);
+        targetCtx.lineTo(x2, y2);
+        targetCtx.stroke();
     }
-    ctx.restore();
+    targetCtx.restore();
+}
+
+function drawFilledArrowHead(targetCtx, tipX, tipY, angle, size = 10, color = '#0f172a') {
+    targetCtx.save();
+    targetCtx.translate(tipX, tipY);
+    targetCtx.rotate(angle);
+    targetCtx.fillStyle = color;
+    targetCtx.beginPath();
+    targetCtx.moveTo(0, 0);
+    targetCtx.lineTo(-size, -size * 0.42);
+    targetCtx.lineTo(-size * 0.78, 0);
+    targetCtx.lineTo(-size, size * 0.42);
+    targetCtx.closePath();
+    targetCtx.fill();
+    targetCtx.restore();
+}
+
+function drawHalfHarpoonHead(targetCtx, tipX, tipY, angle, side = -1, size = 10, color = '#0f172a') {
+    targetCtx.save();
+    targetCtx.translate(tipX, tipY);
+    targetCtx.rotate(angle);
+    targetCtx.fillStyle = color;
+    targetCtx.beginPath();
+    targetCtx.moveTo(1, 0);
+    targetCtx.lineTo(-size, side * size * 0.48);
+    targetCtx.lineTo(-size * 0.74, 0);
+    targetCtx.closePath();
+    targetCtx.fill();
+    targetCtx.restore();
+}
+
+function drawSchemeItem(item, { color, alpha = 1, isHovered = false, showHandles = false, targetCtx = ctx, accentColor = '#0284c7' } = {}) {
+    targetCtx.save();
+    targetCtx.globalAlpha = alpha;
+    targetCtx.strokeStyle = color;
+    targetCtx.fillStyle = color;
+    targetCtx.lineCap = 'round';
+    targetCtx.lineJoin = 'round';
+
+    if (STRAIGHT_ARROW_TOOLS.has(item.kind)) {
+        const dx = item.x2 - item.x1;
+        const dy = item.y2 - item.y1;
+        const len = Math.hypot(dx, dy);
+        if (len >= 4) {
+            const angle = Math.atan2(dy, dx);
+            const ux = dx / len;
+            const uy = dy / len;
+            const nx = -uy;
+            const ny = ux;
+
+            if (item.kind === 'arrow-right' || item.kind === 'arrow-left') {
+                targetCtx.lineWidth = 2.2;
+                targetCtx.beginPath();
+                targetCtx.moveTo(item.x1, item.y1);
+                targetCtx.lineTo(item.x2 - ux * 6, item.y2 - uy * 6);
+                targetCtx.stroke();
+                drawFilledArrowHead(targetCtx, item.x2, item.y2, angle, 11, color);
+            } else if (item.kind === 'arrow-eq') {
+                // Classic acid-base / reversible equilibrium double harpoons (⇌)
+                const gap = 3.2;
+                targetCtx.lineWidth = 1.9;
+                // Top harpoon pointing from start -> end
+                targetCtx.beginPath();
+                targetCtx.moveTo(item.x1 - nx * gap, item.y1 - ny * gap);
+                targetCtx.lineTo(item.x2 - ux * 3 - nx * gap, item.y2 - uy * 3 - ny * gap);
+                targetCtx.stroke();
+                drawHalfHarpoonHead(targetCtx, item.x2 - nx * gap, item.y2 - ny * gap, angle, -1, 10.5, color);
+
+                // Bottom harpoon pointing from end -> start
+                targetCtx.beginPath();
+                targetCtx.moveTo(item.x2 + nx * gap, item.y2 + ny * gap);
+                targetCtx.lineTo(item.x1 + ux * 3 + nx * gap, item.y1 + uy * 3 + ny * gap);
+                targetCtx.stroke();
+                drawHalfHarpoonHead(targetCtx, item.x1 + nx * gap, item.y1 + ny * gap, angle + Math.PI, -1, 10.5, color);
+            } else if (item.kind === 'arrow-res') {
+                // Double-headed resonance arrow (↔)
+                targetCtx.lineWidth = 2.2;
+                targetCtx.beginPath();
+                targetCtx.moveTo(item.x1 + ux * 6, item.y1 + uy * 6);
+                targetCtx.lineTo(item.x2 - ux * 6, item.y2 - uy * 6);
+                targetCtx.stroke();
+                drawFilledArrowHead(targetCtx, item.x2, item.y2, angle, 10.5, color);
+                drawFilledArrowHead(targetCtx, item.x1, item.y1, angle + Math.PI, 10.5, color);
+            } else if (item.kind === 'arrow-retro') {
+                // Retrosynthesis open double-shaft arrow (⇒)
+                const gap = 3.4;
+                targetCtx.lineWidth = 2.0;
+                const shaftEndX = item.x2 - ux * 6.5;
+                const shaftEndY = item.y2 - uy * 6.5;
+                targetCtx.beginPath();
+                targetCtx.moveTo(item.x1 + nx * gap, item.y1 + ny * gap);
+                targetCtx.lineTo(shaftEndX + nx * gap, shaftEndY + ny * gap);
+                targetCtx.moveTo(item.x1 - nx * gap, item.y1 - ny * gap);
+                targetCtx.lineTo(shaftEndX - nx * gap, shaftEndY - ny * gap);
+                targetCtx.stroke();
+
+                // Wide open chevron arrowhead
+                targetCtx.save();
+                targetCtx.translate(item.x2, item.y2);
+                targetCtx.rotate(angle);
+                targetCtx.lineWidth = 2.1;
+                targetCtx.beginPath();
+                targetCtx.moveTo(-11, -8.5);
+                targetCtx.lineTo(0, 0);
+                targetCtx.lineTo(-11, 8.5);
+                targetCtx.stroke();
+                targetCtx.restore();
+            } else if (item.kind === 'arrow-no') {
+                // No reaction arrow (↛)
+                targetCtx.lineWidth = 2.2;
+                targetCtx.beginPath();
+                targetCtx.moveTo(item.x1, item.y1);
+                targetCtx.lineTo(item.x2 - ux * 6, item.y2 - uy * 6);
+                targetCtx.stroke();
+                drawFilledArrowHead(targetCtx, item.x2, item.y2, angle, 11, color);
+
+                const mx = (item.x1 + item.x2) / 2;
+                const my = (item.y1 + item.y2) / 2;
+                const cSize = 7;
+                targetCtx.lineWidth = 2.1;
+                targetCtx.beginPath();
+                targetCtx.moveTo(mx - ux * cSize - nx * cSize, my - uy * cSize - ny * cSize);
+                targetCtx.lineTo(mx + ux * cSize + nx * cSize, my + uy * cSize + ny * cSize);
+                targetCtx.moveTo(mx + ux * cSize - nx * cSize, my + uy * cSize - ny * cSize);
+                targetCtx.lineTo(mx - ux * cSize + nx * cSize, my - uy * cSize + ny * cSize);
+                targetCtx.stroke();
+            }
+
+            // Attached Above / Below reagent & condition labels (always upright)
+            if (item.above || item.below) {
+                const mx = (item.x1 + item.x2) / 2;
+                const my = (item.y1 + item.y2) / 2;
+                let textAngle = angle;
+                if (textAngle > Math.PI / 2 || textAngle < -Math.PI / 2) {
+                    textAngle += Math.PI;
+                }
+                targetCtx.save();
+                targetCtx.translate(mx, my);
+                targetCtx.rotate(textAngle);
+                targetCtx.fillStyle = color;
+                targetCtx.font = '600 13px Inter, "IBM Plex Sans Thai", sans-serif';
+                targetCtx.textAlign = 'center';
+                if (item.above) {
+                    targetCtx.textBaseline = 'bottom';
+                    targetCtx.fillText(formatChemText(item.above), 0, -10);
+                }
+                if (item.below) {
+                    targetCtx.textBaseline = 'top';
+                    targetCtx.fillText(formatChemText(item.below), 0, 10);
+                }
+                targetCtx.restore();
+            }
+        }
+    } else if (item.kind === 'arrow-curved') {
+        const { cx, cy } = getCurvedArrowControlPoint(item);
+        targetCtx.lineWidth = 2.0;
+        targetCtx.beginPath();
+        targetCtx.moveTo(item.x1, item.y1);
+        targetCtx.quadraticCurveTo(cx, cy, item.x2, item.y2);
+        targetCtx.stroke();
+
+        const tipAngle = Math.atan2(item.y2 - cy, item.x2 - cx);
+        drawFilledArrowHead(targetCtx, item.x2, item.y2, tipAngle, 9.5, color);
+    } else if (item.kind === 'sym-plus') {
+        const arm = 8.5;
+        targetCtx.lineWidth = 2.4;
+        targetCtx.beginPath();
+        targetCtx.moveTo(item.x - arm, item.y);
+        targetCtx.lineTo(item.x + arm, item.y);
+        targetCtx.moveTo(item.x, item.y - arm);
+        targetCtx.lineTo(item.x, item.y + arm);
+        targetCtx.stroke();
+    } else if (item.kind === 'sym-heat') {
+        // Crisp equilateral triangle (Δ) for heat / reflux
+        const r = 10.5;
+        targetCtx.lineWidth = 2.2;
+        targetCtx.beginPath();
+        targetCtx.moveTo(item.x, item.y - r);
+        targetCtx.lineTo(item.x + r * 0.92, item.y + r * 0.65);
+        targetCtx.lineTo(item.x - r * 0.92, item.y + r * 0.65);
+        targetCtx.closePath();
+        targetCtx.stroke();
+    } else if (item.kind === 'sym-hv') {
+        // Classic photochemistry hν
+        targetCtx.font = 'italic 700 18px Georgia, "Times New Roman", serif';
+        targetCtx.textAlign = 'center';
+        targetCtx.textBaseline = 'middle';
+        targetCtx.fillText('hν', item.x, item.y + 1);
+    } else if (item.kind === 'text') {
+        const m = getSchemeTextMetrics(item, targetCtx);
+        if (isHovered) {
+            targetCtx.save();
+            targetCtx.strokeStyle = color;
+            targetCtx.lineWidth = 1.2;
+            targetCtx.setLineDash([4, 3]);
+            targetCtx.strokeRect(item.x - m.width / 2, item.y - m.height / 2, m.width, m.height);
+            targetCtx.restore();
+        }
+        targetCtx.font = '600 14.5px Inter, "IBM Plex Sans Thai", sans-serif';
+        targetCtx.textAlign = 'center';
+        targetCtx.textBaseline = 'middle';
+        const startY = item.y - ((m.lines.length - 1) * m.lineH) / 2;
+        m.lines.forEach((ln, idx) => {
+            targetCtx.fillText(formatChemText(ln), item.x, startY + idx * m.lineH);
+        });
+    } else if (item.kind === 'bracket') {
+        const lx = Math.min(item.x1, item.x2);
+        const rx = Math.max(item.x1, item.x2);
+        const ty = Math.min(item.y1, item.y2);
+        const by = Math.max(item.y1, item.y2);
+        const lip = Math.min(14, Math.max(7, (rx - lx) * 0.14));
+        targetCtx.lineWidth = 2.2;
+        targetCtx.beginPath();
+        // Left bracket [
+        targetCtx.moveTo(lx + lip, ty);
+        targetCtx.lineTo(lx, ty);
+        targetCtx.lineTo(lx, by);
+        targetCtx.lineTo(lx + lip, by);
+        // Right bracket ]
+        targetCtx.moveTo(rx - lip, ty);
+        targetCtx.lineTo(rx, ty);
+        targetCtx.lineTo(rx, by);
+        targetCtx.lineTo(rx - lip, by);
+        targetCtx.stroke();
+
+        if (item.label) {
+            targetCtx.font = '700 15px Inter, "IBM Plex Sans Thai", sans-serif';
+            targetCtx.textAlign = 'left';
+            targetCtx.textBaseline = 'bottom';
+            targetCtx.fillText(formatChemText(item.label), rx + 5, ty + 6);
+        }
+    }
+
+    // Endpoint handles when hovered in Select mode
+    if (showHandles && (STRAIGHT_ARROW_TOOLS.has(item.kind) || item.kind === 'arrow-curved' || item.kind === 'bracket')) {
+        for (const pt of [{ x: item.x1, y: item.y1 }, { x: item.x2, y: item.y2 }]) {
+            targetCtx.beginPath();
+            targetCtx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
+            targetCtx.fillStyle = '#ffffff';
+            targetCtx.fill();
+            targetCtx.strokeStyle = accentColor;
+            targetCtx.lineWidth = 1.8;
+            targetCtx.stroke();
+        }
+    }
+
+    targetCtx.restore();
+}
+
+function renderWorldContent(targetCtx, { light, includeHover = true } = {}) {
+    const defaultBondColor = light ? '#0f172a' : '#cbd5e1';
+    const accentColor = light ? '#0284c7' : '#38bdf8';
+    const dangerColor = light ? '#dc2626' : '#f87171';
+    const labelHaloColor = light ? '#ffffff' : '#0b1222';
+
+    // 1. Existing scheme annotations (arrows, symbols, brackets, text)
+    for (const item of schemeItems) {
+        const isHovered = includeHover && (hoverSchemeItem === item || hoverSchemeHandle?.item === item);
+        const color = isHovered
+            ? (activeTool === 'erase' ? dangerColor : accentColor)
+            : defaultBondColor;
+        drawSchemeItem(item, {
+            color,
+            isHovered,
+            showHandles: includeHover && activeTool === 'select' && isHovered,
+            targetCtx,
+            accentColor,
+        });
+    }
+
+    // 2. Existing bonds
+    for (const b of bonds) {
+        const a1 = getAtomById(b.from);
+        const a2 = getAtomById(b.to);
+        if (!a1 || !a2) continue;
+        const isHovered = includeHover && hoverBond === b;
+        const color = isHovered
+            ? (activeTool === 'erase' ? dangerColor : accentColor)
+            : defaultBondColor;
+        const ringCentroid = b.order === 2 ? findSmallestRingCentroid(b) : null;
+        drawBondLine(a1, a2, b.order, { color, ringCentroid, targetCtx });
+    }
+
+    // 3. Existing atoms & labels
+    for (const a of atoms) {
+        const orderSum = getBondOrderSum(a.id);
+        const valInfo = getAtomValenceInfo(a, orderSum);
+        const isHovered = includeHover && hoverAtom === a;
+
+        if (isHovered) {
+            targetCtx.beginPath();
+            targetCtx.arc(a.x, a.y, 12, 0, Math.PI * 2);
+            targetCtx.fillStyle = activeTool === 'erase'
+                ? 'rgba(239, 68, 68, 0.22)'
+                : 'rgba(14, 165, 233, 0.2)';
+            targetCtx.fill();
+            targetCtx.strokeStyle = activeTool === 'erase' ? dangerColor : accentColor;
+            targetCtx.lineWidth = 1.6;
+            targetCtx.stroke();
+        }
+
+        if (includeHover && valInfo.exceeded) {
+            targetCtx.beginPath();
+            targetCtx.arc(a.x, a.y, 14, 0, Math.PI * 2);
+            targetCtx.strokeStyle = '#ef4444';
+            targetCtx.lineWidth = 2;
+            targetCtx.stroke();
+        }
+
+        if (shouldDrawAtomLabel(a)) {
+            let label = a.element;
+            if (valInfo.implicitH === 1) label += 'H';
+            else if (valInfo.implicitH > 1) label += `H${valInfo.implicitH}`;
+            if (a.charge === 1) label += '+';
+            else if (a.charge === -1) label += '−';
+            else if (a.charge > 1) label += `+${a.charge}`;
+            else if (a.charge < -1) label += `${a.charge}`;
+
+            targetCtx.beginPath();
+            targetCtx.arc(a.x, a.y, 11, 0, Math.PI * 2);
+            targetCtx.fillStyle = labelHaloColor;
+            targetCtx.fill();
+
+            targetCtx.fillStyle = getElementColorCss(a.element);
+            targetCtx.font = '700 13.5px "JetBrains Mono", monospace';
+            targetCtx.textAlign = 'center';
+            targetCtx.textBaseline = 'middle';
+            targetCtx.fillText(label, a.x, a.y + 0.5);
+        } else if (isHovered) {
+            targetCtx.beginPath();
+            targetCtx.arc(a.x, a.y, 3.5, 0, Math.PI * 2);
+            targetCtx.fillStyle = accentColor;
+            targetCtx.fill();
+        }
+    }
 }
 
 function shouldDrawAtomLabel(atom) {
@@ -841,11 +1402,8 @@ function draw() {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     const light = isLightTheme();
-    const defaultBondColor = light ? '#0f172a' : '#cbd5e1';
     const accentColor = light ? '#0284c7' : '#38bdf8';
     const snapColor = light ? '#059669' : '#34d399';
-    const dangerColor = light ? '#dc2626' : '#f87171';
-    const labelHaloColor = light ? '#ffffff' : '#0b1222';
 
     ctx.clearRect(0, 0, w, h);
 
@@ -863,12 +1421,12 @@ function draw() {
     }
 
     // Empty-canvas helper watermark (always screen-centered)
-    if (atoms.length === 0 && !dragState) {
+    if (atoms.length === 0 && schemeItems.length === 0 && !dragState) {
         ctx.save();
         ctx.fillStyle = light ? 'rgba(71, 85, 105, 0.6)' : 'rgba(148, 163, 184, 0.45)';
         ctx.font = '500 14px Inter, "IBM Plex Sans Thai", sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(t('drawCanvasHint'), w / 2, h / 2);
+        ctx.fillText(t(isSchemeMode ? 'drawSchemeCanvasHint' : 'drawCanvasHint'), w / 2, h / 2);
         ctx.restore();
     }
 
@@ -876,7 +1434,7 @@ function draw() {
     ctx.translate(viewPanX, viewPanY);
     ctx.scale(viewZoom, viewZoom);
 
-    // 1. Draw Ring Template live ghost preview
+    // 1. Ring Template live ghost preview
     if (pointerInside && !dragState && RING_SPECS[activeTool]) {
         const preview = computeRingPreview(activeTool, pointerPos.x, pointerPos.y);
         if (preview) {
@@ -903,20 +1461,18 @@ function draw() {
         }
     }
 
-    // 2. Draw existing bonds
-    for (const b of bonds) {
-        const a1 = getAtomById(b.from);
-        const a2 = getAtomById(b.to);
-        if (!a1 || !a2) continue;
-        const isHovered = hoverBond === b;
-        const color = isHovered
-            ? (activeTool === 'erase' ? dangerColor : accentColor)
-            : defaultBondColor;
-        const ringCentroid = b.order === 2 ? findSmallestRingCentroid(b) : null;
-        drawBondLine(a1, a2, b.order, { color, ringCentroid });
+    // 2. Symbol live ghost preview (+, Δ, hν)
+    if (pointerInside && !dragState && SYMBOL_TOOLS.has(activeTool)) {
+        drawSchemeItem(
+            { kind: activeTool, x: pointerPos.x, y: pointerPos.y },
+            { color: accentColor, alpha: 0.55 }
+        );
     }
 
-    // 3. Draw live bond-drag ghost preview
+    // 3. Committed world content (scheme annotations + bonds + atoms)
+    renderWorldContent(ctx, { light, includeHover: true });
+
+    // 4. Live bond-drag ghost preview
     if (dragState && dragState.mode === 'bond' && dragState.snapped) {
         const { startAtom, snapped, bondOrder, targetElement } = dragState;
         drawBondLine(
@@ -940,63 +1496,193 @@ function draw() {
         }
     }
 
-    // 4. Draw atoms, vertex hover handles, implicit H labels, charges & valence warnings
-    for (const a of atoms) {
-        const orderSum = getBondOrderSum(a.id);
-        const valInfo = getAtomValenceInfo(a, orderSum);
-        const isHovered = hoverAtom === a;
-
-        // Subtle vertex highlight ring on hover so every ring corner is obviously draggable!
-        if (isHovered) {
-            ctx.beginPath();
-            ctx.arc(a.x, a.y, 12, 0, Math.PI * 2);
-            ctx.fillStyle = activeTool === 'erase'
-                ? 'rgba(239, 68, 68, 0.22)'
-                : 'rgba(14, 165, 233, 0.2)';
-            ctx.fill();
-            ctx.strokeStyle = activeTool === 'erase' ? dangerColor : accentColor;
-            ctx.lineWidth = 1.6;
-            ctx.stroke();
-        }
-
-        // Valence overflow warning ring
-        if (valInfo.exceeded) {
-            ctx.beginPath();
-            ctx.arc(a.x, a.y, 14, 0, Math.PI * 2);
-            ctx.strokeStyle = '#ef4444';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-        }
-
-        if (shouldDrawAtomLabel(a)) {
-            let label = a.element;
-            if (valInfo.implicitH === 1) label += 'H';
-            else if (valInfo.implicitH > 1) label += `H${valInfo.implicitH}`;
-            if (a.charge === 1) label += '+';
-            else if (a.charge === -1) label += '−';
-            else if (a.charge > 1) label += `+${a.charge}`;
-            else if (a.charge < -1) label += `${a.charge}`;
-
-            // Halo behind label so bond lines don't clutter text
-            ctx.beginPath();
-            ctx.arc(a.x, a.y, 11, 0, Math.PI * 2);
-            ctx.fillStyle = labelHaloColor;
-            ctx.fill();
-
-            ctx.fillStyle = getElementColorCss(a.element);
-            ctx.font = '700 13.5px "JetBrains Mono", monospace';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(label, a.x, a.y + 0.5);
-        } else if (isHovered) {
-            // Crisp hover indicator on carbon corners (keep corners clean when idle!)
-            ctx.beginPath();
-            ctx.arc(a.x, a.y, 3.5, 0, Math.PI * 2);
-            ctx.fillStyle = accentColor;
-            ctx.fill();
-        }
+    // 5. Live Scheme arrow / curved arrow / bracket drag preview
+    if (dragState && (dragState.mode === 'draw-arrow' || dragState.mode === 'draw-curved' || dragState.mode === 'draw-bracket')) {
+        drawSchemeItem(dragState.preview, { color: accentColor, alpha: 0.85 });
     }
+
     ctx.restore();
+}
+
+function exportSchemePng() {
+    const bounds = getAllContentBounds();
+    if (!bounds) return;
+
+    const pad = 48;
+    const contentW = Math.max(120, bounds.maxX - bounds.minX + pad * 2);
+    const contentH = Math.max(100, bounds.maxY - bounds.minY + pad * 2);
+    const scale = 2;
+
+    const out = document.createElement('canvas');
+    out.width = Math.round(contentW * scale);
+    out.height = Math.round(contentH * scale);
+    const octx = out.getContext('2d');
+    const light = isLightTheme();
+
+    octx.fillStyle = light ? '#ffffff' : '#0b1222';
+    octx.fillRect(0, 0, out.width, out.height);
+
+    octx.save();
+    octx.scale(scale, scale);
+    octx.translate(-bounds.minX + pad, -bounds.minY + pad);
+    renderWorldContent(octx, { light, includeHover: false });
+    octx.restore();
+
+    const link = document.createElement('a');
+    link.download = isSchemeMode ? 'phetamine-scheme.png' : 'phetamine-structure.png';
+    link.href = out.toDataURL('image/png');
+    link.click();
+}
+
+// --- Inline Text & Arrow Conditions Editors ---
+
+function positionEditorPopover(el, worldX, worldY) {
+    if (!el) return;
+    const screen = worldToScreen(worldX, worldY);
+    const cw = canvas.clientWidth || 800;
+    const ch = canvas.clientHeight || 600;
+    const popW = 276;
+    const popH = 185;
+    const left = Math.max(10, Math.min(cw - popW - 10, screen.x - popW / 2));
+    const top = Math.max(10, Math.min(ch - popH - 10, screen.y + 16));
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+}
+
+function closeInlineEditors() {
+    activeEditorContext = null;
+    if (schemeTextEditor) schemeTextEditor.style.display = 'none';
+    if (schemeArrowEditor) schemeArrowEditor.style.display = 'none';
+}
+
+function openTextEditor({ item = null, kind = 'text', x = 0, y = 0 } = {}) {
+    closeInlineEditors();
+    if (!schemeTextEditor || !schemeTextInput) return;
+
+    activeEditorContext = {
+        kind, // 'text' | 'bracket-label'
+        item,
+        x,
+        y,
+        isNew: !item,
+    };
+
+    if (kind === 'bracket-label') {
+        schemeTextInput.value = item?.label || '';
+        schemeTextInput.placeholder = 'e.g. ‡, +, −, 2−';
+    } else {
+        schemeTextInput.value = item?.text || '';
+        schemeTextInput.placeholder = t('drawTextPlaceholder');
+    }
+
+    positionEditorPopover(schemeTextEditor, x, y);
+    schemeTextEditor.style.display = 'flex';
+    setTimeout(() => {
+        schemeTextInput.focus();
+        schemeTextInput.select();
+    }, 0);
+}
+
+function commitTextEditor() {
+    if (!activeEditorContext || !schemeTextInput) return;
+    const val = schemeTextInput.value.trim();
+    const ctxInfo = activeEditorContext;
+    closeInlineEditors();
+
+    if (ctxInfo.kind === 'bracket-label' && ctxInfo.item) {
+        if ((ctxInfo.item.label || '') !== val) {
+            pushUndo();
+            ctxInfo.item.label = val;
+            onGraphChanged();
+        }
+        return;
+    }
+
+    if (ctxInfo.isNew) {
+        if (!val) return;
+        pushUndo();
+        schemeItems.push({
+            id: nextSchemeId++,
+            kind: 'text',
+            x: ctxInfo.x,
+            y: ctxInfo.y,
+            text: val,
+        });
+        onGraphChanged();
+    } else if (ctxInfo.item) {
+        pushUndo();
+        if (!val) {
+            schemeItems = schemeItems.filter((s) => s !== ctxInfo.item);
+        } else {
+            ctxInfo.item.text = val;
+        }
+        onGraphChanged();
+    }
+}
+
+function openArrowEditor(arrowItem) {
+    closeInlineEditors();
+    if (!schemeArrowEditor || !schemeArrowAboveInput || !schemeArrowBelowInput || !arrowItem) return;
+
+    activeEditorContext = { kind: 'arrow', item: arrowItem };
+    schemeArrowAboveInput.value = arrowItem.above || '';
+    schemeArrowBelowInput.value = arrowItem.below || '';
+    schemeArrowAboveInput.placeholder = t('drawArrowAbovePlaceholder');
+    schemeArrowBelowInput.placeholder = t('drawArrowBelowPlaceholder');
+    lastArrowEditorField = schemeArrowAboveInput;
+
+    const mx = (arrowItem.x1 + arrowItem.x2) / 2;
+    const my = (arrowItem.y1 + arrowItem.y2) / 2;
+    positionEditorPopover(schemeArrowEditor, mx, my);
+    schemeArrowEditor.style.display = 'flex';
+    setTimeout(() => {
+        schemeArrowAboveInput.focus();
+        schemeArrowAboveInput.select();
+    }, 0);
+}
+
+function commitArrowEditor() {
+    if (!activeEditorContext || activeEditorContext.kind !== 'arrow') return;
+    const arrowItem = activeEditorContext.item;
+    const above = (schemeArrowAboveInput?.value || '').trim();
+    const below = (schemeArrowBelowInput?.value || '').trim();
+    closeInlineEditors();
+
+    if (arrowItem && ((arrowItem.above || '') !== above || (arrowItem.below || '') !== below)) {
+        pushUndo();
+        arrowItem.above = above;
+        arrowItem.below = below;
+        onGraphChanged();
+    }
+}
+
+function insertTokenAtCursor(inputEl, token) {
+    if (!inputEl) return;
+    const start = inputEl.selectionStart ?? inputEl.value.length;
+    const end = inputEl.selectionEnd ?? inputEl.value.length;
+    const before = inputEl.value.slice(0, start);
+    const after = inputEl.value.slice(end);
+    const needsSpace = before.length > 0 && !/\s$/.test(before) && token !== '°C' && token !== '‡';
+    const insertion = (needsSpace ? ' ' : '') + token;
+    inputEl.value = before + insertion + after;
+    const nextPos = start + insertion.length;
+    inputEl.focus();
+    inputEl.setSelectionRange(nextPos, nextPos);
+}
+
+function snapArrowEndpoint(x1, y1, rawX, rawY, freeAngle = false) {
+    const dx = rawX - x1;
+    const dy = rawY - y1;
+    const len = Math.hypot(dx, dy);
+    if (len < 1) return { x2: rawX, y2: rawY, angle: 0 };
+    if (freeAngle) return { x2: rawX, y2: rawY, angle: Math.atan2(dy, dx) };
+    const step = Math.PI / 12; // 15° snap (clean 0°, 45°, 90°, 180°)
+    const snappedAngle = Math.round(Math.atan2(dy, dx) / step) * step;
+    return {
+        x2: x1 + Math.cos(snappedAngle) * len,
+        y2: y1 + Math.sin(snappedAngle) * len,
+        angle: snappedAngle,
+    };
 }
 
 // --- Pointer Event Handling ---
@@ -1022,6 +1708,11 @@ function getTargetElementForBond() {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
+    if (activeEditorContext) {
+        if (activeEditorContext.kind === 'arrow') commitArrowEditor();
+        else commitTextEditor();
+    }
+
     const screenPos = getScreenCoords(e);
     const pos = screenToWorld(screenPos.x, screenPos.y);
     pointerPos = pos;
@@ -1035,6 +1726,71 @@ canvas.addEventListener('pointerdown', (e) => {
 
     const hitAtom = findAtomNear(pos.x, pos.y);
     const hitBond = hitAtom ? null : findBondNear(pos.x, pos.y);
+    const hitSchemeHandle = activeTool === 'select' ? findSchemeHandleNear(pos.x, pos.y) : null;
+    const hitScheme = findSchemeItemNear(pos.x, pos.y);
+
+    // 0. Synthetic Scheme Tools (Arrows, Curved Arrow, Symbols, Text, Brackets)
+    if (STRAIGHT_ARROW_TOOLS.has(activeTool)) {
+        dragState = {
+            mode: 'draw-arrow',
+            kind: activeTool,
+            startX: pos.x,
+            startY: pos.y,
+            moved: false,
+            preview: { kind: activeTool, x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y },
+        };
+        canvas.setPointerCapture(e.pointerId);
+        return;
+    }
+
+    if (activeTool === 'arrow-curved') {
+        dragState = {
+            mode: 'draw-curved',
+            startX: pos.x,
+            startY: pos.y,
+            moved: false,
+            preview: { kind: 'arrow-curved', x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y, bend: 0.36 },
+        };
+        canvas.setPointerCapture(e.pointerId);
+        return;
+    }
+
+    if (activeTool === 'bracket') {
+        dragState = {
+            mode: 'draw-bracket',
+            startX: pos.x,
+            startY: pos.y,
+            moved: false,
+            preview: { kind: 'bracket', x1: pos.x, y1: pos.y, x2: pos.x, y2: pos.y, label: '' },
+        };
+        canvas.setPointerCapture(e.pointerId);
+        return;
+    }
+
+    if (SYMBOL_TOOLS.has(activeTool)) {
+        pushUndo();
+        schemeItems.push({
+            id: nextSchemeId++,
+            kind: activeTool,
+            x: pos.x,
+            y: pos.y,
+        });
+        onGraphChanged();
+        return;
+    }
+
+    if (activeTool === 'text') {
+        if (hitScheme && hitScheme.kind === 'text') {
+            openTextEditor({ item: hitScheme, kind: 'text', x: hitScheme.x, y: hitScheme.y });
+        } else if (hitScheme && STRAIGHT_ARROW_TOOLS.has(hitScheme.kind)) {
+            openArrowEditor(hitScheme);
+        } else if (hitScheme && hitScheme.kind === 'bracket') {
+            openTextEditor({ item: hitScheme, kind: 'bracket-label', x: Math.max(hitScheme.x1, hitScheme.x2), y: Math.min(hitScheme.y1, hitScheme.y2) });
+        } else {
+            openTextEditor({ item: null, kind: 'text', x: pos.x, y: pos.y });
+        }
+        return;
+    }
 
     // 1. Ring Templates
     if (RING_SPECS[activeTool]) {
@@ -1053,6 +1809,11 @@ canvas.addEventListener('pointerdown', (e) => {
             pushUndo();
             deleteBond(hitBond);
             onGraphChanged();
+        } else if (hitScheme) {
+            pushUndo();
+            schemeItems = schemeItems.filter((s) => s !== hitScheme);
+            hoverSchemeItem = null;
+            onGraphChanged();
         }
         return;
     }
@@ -1068,11 +1829,46 @@ canvas.addEventListener('pointerdown', (e) => {
         return;
     }
 
-    // 4. Select / Move
+    // 4. Select / Move (supports moving whole molecule via bond/Shift, resizing arrows/brackets, moving symbols/text)
     if (activeTool === 'select') {
-        if (hitAtom) {
+        if (hitSchemeHandle) {
             pushUndo();
-            dragState = { mode: 'move', atom: hitAtom };
+            dragState = {
+                mode: 'resize-scheme',
+                item: hitSchemeHandle.item,
+                handle: hitSchemeHandle.handle,
+            };
+            canvas.setPointerCapture(e.pointerId);
+        } else if (hitScheme) {
+            pushUndo();
+            dragState = {
+                mode: 'move-scheme',
+                item: hitScheme,
+                lastX: pos.x,
+                lastY: pos.y,
+            };
+            canvas.setPointerCapture(e.pointerId);
+        } else if (hitAtom) {
+            pushUndo();
+            if (e.shiftKey) {
+                dragState = {
+                    mode: 'move-component',
+                    atoms: getConnectedComponentAtoms(hitAtom.id),
+                    lastX: pos.x,
+                    lastY: pos.y,
+                };
+            } else {
+                dragState = { mode: 'move', atom: hitAtom };
+            }
+            canvas.setPointerCapture(e.pointerId);
+        } else if (hitBond) {
+            pushUndo();
+            dragState = {
+                mode: 'move-component',
+                atoms: getConnectedComponentAtoms(hitBond.from),
+                lastX: pos.x,
+                lastY: pos.y,
+            };
             canvas.setPointerCapture(e.pointerId);
         } else {
             dragState = { mode: 'pan', lastX: screenPos.x, lastY: screenPos.y };
@@ -1158,6 +1954,101 @@ canvas.addEventListener('pointermove', (e) => {
             return;
         }
 
+        if (dragState.mode === 'move-component') {
+            const dx = pos.x - dragState.lastX;
+            const dy = pos.y - dragState.lastY;
+            dragState.lastX = pos.x;
+            dragState.lastY = pos.y;
+            for (const a of dragState.atoms) {
+                a.x += dx;
+                a.y += dy;
+            }
+            draw();
+            return;
+        }
+
+        if (dragState.mode === 'move-scheme') {
+            const dx = pos.x - dragState.lastX;
+            const dy = pos.y - dragState.lastY;
+            dragState.lastX = pos.x;
+            dragState.lastY = pos.y;
+            const it = dragState.item;
+            if (it.x !== undefined) {
+                it.x += dx;
+                it.y += dy;
+            } else {
+                it.x1 += dx;
+                it.y1 += dy;
+                it.x2 += dx;
+                it.y2 += dy;
+            }
+            draw();
+            return;
+        }
+
+        if (dragState.mode === 'resize-scheme') {
+            const it = dragState.item;
+            if (STRAIGHT_ARROW_TOOLS.has(it.kind)) {
+                if (dragState.handle === 'start') {
+                    const snapped = snapArrowEndpoint(it.x2, it.y2, pos.x, pos.y, e.shiftKey);
+                    it.x1 = snapped.x2;
+                    it.y1 = snapped.y2;
+                } else {
+                    const snapped = snapArrowEndpoint(it.x1, it.y1, pos.x, pos.y, e.shiftKey);
+                    it.x2 = snapped.x2;
+                    it.y2 = snapped.y2;
+                }
+            } else if (dragState.handle === 'start') {
+                it.x1 = pos.x;
+                it.y1 = pos.y;
+            } else {
+                it.x2 = pos.x;
+                it.y2 = pos.y;
+            }
+            draw();
+            return;
+        }
+
+        if (dragState.mode === 'draw-arrow') {
+            const dist = Math.hypot(pos.x - dragState.startX, pos.y - dragState.startY);
+            if (dist >= 12) {
+                dragState.moved = true;
+                const snapped = snapArrowEndpoint(dragState.startX, dragState.startY, pos.x, pos.y, e.shiftKey);
+                dragState.preview.x2 = snapped.x2;
+                dragState.preview.y2 = snapped.y2;
+                if (angleBadge) {
+                    const deg = Math.round(((-snapped.angle * 180) / Math.PI + 360) % 360);
+                    angleBadge.textContent = `${deg}°`;
+                    angleBadge.style.display = 'inline-flex';
+                }
+            }
+            draw();
+            return;
+        }
+
+        if (dragState.mode === 'draw-curved') {
+            const dist = Math.hypot(pos.x - dragState.startX, pos.y - dragState.startY);
+            if (dist >= 10) {
+                dragState.moved = true;
+                dragState.preview.x2 = pos.x;
+                dragState.preview.y2 = pos.y;
+                dragState.preview.bend = e.shiftKey ? -0.36 : 0.36;
+            }
+            draw();
+            return;
+        }
+
+        if (dragState.mode === 'draw-bracket') {
+            const dist = Math.hypot(pos.x - dragState.startX, pos.y - dragState.startY);
+            if (dist >= 10) {
+                dragState.moved = true;
+                dragState.preview.x2 = pos.x;
+                dragState.preview.y2 = pos.y;
+            }
+            draw();
+            return;
+        }
+
         if (dragState.mode === 'bond') {
             const dist = Math.hypot(pos.x - dragState.startX, pos.y - dragState.startY);
             if (dist >= 10) {
@@ -1181,6 +2072,8 @@ canvas.addEventListener('pointermove', (e) => {
 
     hoverAtom = findAtomNear(pos.x, pos.y);
     hoverBond = hoverAtom ? null : findBondNear(pos.x, pos.y);
+    hoverSchemeHandle = activeTool === 'select' ? findSchemeHandleNear(pos.x, pos.y) : null;
+    hoverSchemeItem = (hoverAtom || hoverBond) ? null : findSchemeItemNear(pos.x, pos.y);
     draw();
 });
 
@@ -1190,6 +2083,81 @@ canvas.addEventListener('pointerup', (e) => {
     dragState = null;
     if (angleBadge) angleBadge.style.display = 'none';
     try { canvas.releasePointerCapture(e.pointerId); } catch {}
+
+    if (state.mode === 'draw-arrow') {
+        pushUndo();
+        let { x1, y1, x2, y2 } = state.preview;
+        if (!state.moved || Math.hypot(x2 - x1, y2 - y1) < 20) {
+            // Single click places a crisp standard horizontal reaction arrow
+            const half = 48;
+            if (state.kind === 'arrow-left') {
+                x1 = state.startX + half;
+                x2 = state.startX - half;
+            } else {
+                x1 = state.startX - half;
+                x2 = state.startX + half;
+            }
+            y1 = state.startY;
+            y2 = state.startY;
+        }
+        schemeItems.push({
+            id: nextSchemeId++,
+            kind: state.kind,
+            x1,
+            y1,
+            x2,
+            y2,
+            above: '',
+            below: '',
+        });
+        onGraphChanged();
+        return;
+    }
+
+    if (state.mode === 'draw-curved') {
+        pushUndo();
+        let { x1, y1, x2, y2, bend } = state.preview;
+        if (!state.moved || Math.hypot(x2 - x1, y2 - y1) < 16) {
+            x1 = state.startX - 36;
+            y1 = state.startY + 8;
+            x2 = state.startX + 36;
+            y2 = state.startY + 8;
+            bend = -0.45;
+        }
+        schemeItems.push({
+            id: nextSchemeId++,
+            kind: 'arrow-curved',
+            x1,
+            y1,
+            x2,
+            y2,
+            bend,
+        });
+        onGraphChanged();
+        return;
+    }
+
+    if (state.mode === 'draw-bracket') {
+        pushUndo();
+        let { x1, y1, x2, y2 } = state.preview;
+        if (!state.moved || Math.abs(x2 - x1) < 20 || Math.abs(y2 - y1) < 20) {
+            x1 = state.startX - 64;
+            y1 = state.startY - 56;
+            x2 = state.startX + 64;
+            y2 = state.startY + 56;
+        }
+        schemeItems.push({
+            id: nextSchemeId++,
+            kind: 'bracket',
+            x1,
+            y1,
+            x2,
+            y2,
+            label: '',
+        });
+        onGraphChanged();
+        return;
+    }
 
     if (state.mode === 'bond') {
         if (state.moved && state.snapped) {
@@ -1218,8 +2186,32 @@ canvas.addEventListener('pointerup', (e) => {
                 onGraphChanged();
             }
         }
-    } else if (state.mode === 'move') {
+    } else if (
+        state.mode === 'move' ||
+        state.mode === 'move-component' ||
+        state.mode === 'move-scheme' ||
+        state.mode === 'resize-scheme'
+    ) {
         onGraphChanged();
+    }
+});
+
+canvas.addEventListener('dblclick', (e) => {
+    if (activeTool === 'erase') return;
+    const pos = getCanvasCoords(e);
+    const hitScheme = findSchemeItemNear(pos.x, pos.y, 16 / viewZoom);
+    if (!hitScheme) return;
+    if (STRAIGHT_ARROW_TOOLS.has(hitScheme.kind)) {
+        openArrowEditor(hitScheme);
+    } else if (hitScheme.kind === 'text') {
+        openTextEditor({ item: hitScheme, kind: 'text', x: hitScheme.x, y: hitScheme.y });
+    } else if (hitScheme.kind === 'bracket') {
+        openTextEditor({
+            item: hitScheme,
+            kind: 'bracket-label',
+            x: Math.max(hitScheme.x1, hitScheme.x2),
+            y: Math.min(hitScheme.y1, hitScheme.y2),
+        });
     }
 });
 
@@ -1227,6 +2219,8 @@ canvas.addEventListener('pointerleave', () => {
     pointerInside = false;
     hoverAtom = null;
     hoverBond = null;
+    hoverSchemeItem = null;
+    hoverSchemeHandle = null;
     draw();
 });
 
@@ -1256,7 +2250,10 @@ function selectTool(tool) {
     elementButtons.forEach((btn) => {
         btn.classList.toggle('active', tool === 'element' && btn.dataset.element === activeElement);
     });
-    canvas.style.cursor = tool === 'erase' ? 'not-allowed' : (tool === 'select' ? 'move' : 'crosshair');
+    if (tool === 'erase') canvas.style.cursor = 'not-allowed';
+    else if (tool === 'select') canvas.style.cursor = 'move';
+    else if (tool === 'text') canvas.style.cursor = 'text';
+    else canvas.style.cursor = 'crosshair';
     draw();
 }
 
@@ -1264,6 +2261,79 @@ function selectElement(el) {
     activeElement = el;
     selectTool('element');
 }
+
+function setSchemeMode(enabled) {
+    isSchemeMode = Boolean(enabled);
+    closeInlineEditors();
+    if (drawWorkspace) drawWorkspace.classList.toggle('scheme-mode', isSchemeMode);
+    if (schemeModeBtn) {
+        schemeModeBtn.classList.toggle('active', isSchemeMode);
+        schemeModeBtn.setAttribute('aria-pressed', isSchemeMode ? 'true' : 'false');
+    }
+    if (schemeToolsSection) schemeToolsSection.style.display = isSchemeMode ? 'flex' : 'none';
+    if (schemeTipBar) schemeTipBar.style.display = isSchemeMode ? 'block' : 'none';
+    if (exportPngBtn) exportPngBtn.style.display = isSchemeMode ? 'inline-flex' : 'none';
+    if (brandSubtitleEl) {
+        brandSubtitleEl.textContent = t(isSchemeMode ? 'drawSchemeSubtitle' : 'drawSubtitle');
+    }
+
+    if (!isSchemeMode && SCHEME_ONLY_TOOLS.has(activeTool)) {
+        selectTool('bond-1');
+    }
+
+    // Re-measure expanded/shrunk canvas after grid column change
+    requestAnimationFrame(() => {
+        resizeCanvas();
+        if (!isSchemeMode) {
+            onGraphChanged();
+        }
+    });
+}
+
+schemeModeBtn?.addEventListener('click', () => {
+    setSchemeMode(!isSchemeMode);
+});
+
+exportPngBtn?.addEventListener('click', exportSchemePng);
+
+// Inline Text Editor bindings
+schemeTextApplyBtn?.addEventListener('click', commitTextEditor);
+schemeTextCancelBtn?.addEventListener('click', closeInlineEditors);
+schemeTextInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        e.preventDefault();
+        closeInlineEditors();
+    } else if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        commitTextEditor();
+    }
+});
+document.querySelectorAll('[data-insert]').forEach((btn) => {
+    btn.addEventListener('click', () => insertTokenAtCursor(schemeTextInput, btn.dataset.insert));
+});
+
+// Inline Arrow Conditions Editor bindings
+schemeArrowApplyBtn?.addEventListener('click', commitArrowEditor);
+schemeArrowCancelBtn?.addEventListener('click', closeInlineEditors);
+[schemeArrowAboveInput, schemeArrowBelowInput].forEach((inp) => {
+    inp?.addEventListener('focus', () => {
+        lastArrowEditorField = inp;
+    });
+    inp?.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            closeInlineEditors();
+        } else if (e.key === 'Enter') {
+            e.preventDefault();
+            commitArrowEditor();
+        }
+    });
+});
+document.querySelectorAll('[data-arrow-insert]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+        insertTokenAtCursor(lastArrowEditorField || schemeArrowBelowInput, btn.dataset.arrowInsert);
+    });
+});
 
 toolButtons.forEach((btn) => {
     btn.addEventListener('click', () => selectTool(btn.dataset.tool));
@@ -1277,10 +2347,12 @@ undoBtn?.addEventListener('click', doUndo);
 redoBtn?.addEventListener('click', doRedo);
 centerBtn?.addEventListener('click', centerGraphOnCanvas);
 clearBtn?.addEventListener('click', () => {
-    if (atoms.length === 0) return;
+    if (atoms.length === 0 && schemeItems.length === 0) return;
+    closeInlineEditors();
     pushUndo();
     atoms = [];
     bonds = [];
+    schemeItems = [];
     iupacManualEdited = false;
     lastResolvedIupac = '';
     onGraphChanged();
@@ -1323,7 +2395,12 @@ window.addEventListener('keydown', (e) => {
         return;
     }
 
-    if (document.activeElement === iupacInput) return;
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+    if (e.key === 'Escape' && activeEditorContext) {
+        closeInlineEditors();
+        return;
+    }
     if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) doRedo();
@@ -1341,6 +2418,7 @@ window.addEventListener('keydown', (e) => {
     else if (k === '3') selectTool('bond-3');
     else if (k === 'b') selectTool('benzene');
     else if (k === 'v') selectTool('select');
+    else if (k === 't' && isSchemeMode) selectTool('text');
     else if (k === 'e' || k === 'backspace' || k === 'delete') selectTool('erase');
     else if (k === 'c') selectElement('C');
     else if (k === 'n') selectElement('N');
@@ -1355,7 +2433,13 @@ function applyTranslations() {
         const key = el.getAttribute('data-i18n');
         if (key) el.textContent = t(key);
     });
+    if (brandSubtitleEl) {
+        brandSubtitleEl.textContent = t(isSchemeMode ? 'drawSchemeSubtitle' : 'drawSubtitle');
+    }
     if (iupacInput) iupacInput.placeholder = t('drawIupacPlaceholder');
+    if (schemeTextInput) schemeTextInput.placeholder = t('drawTextPlaceholder');
+    if (schemeArrowAboveInput) schemeArrowAboveInput.placeholder = t('drawArrowAbovePlaceholder');
+    if (schemeArrowBelowInput) schemeArrowBelowInput.placeholder = t('drawArrowBelowPlaceholder');
     langButtons.forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.lang === getLanguage());
     });

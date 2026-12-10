@@ -3044,6 +3044,32 @@ html, body {
     color: var(--text-primary);
 }
 
+.draw-scheme-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.draw-scheme-icon {
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+    color: #a78bfa;
+}
+
+.draw-scheme-toggle.active {
+    background: rgba(139, 92, 246, 0.2);
+    border-color: rgba(167, 139, 250, 0.65);
+    color: #ede9fe;
+}
+
+.draw-scheme-toggle.active .draw-scheme-icon {
+    color: #c4b5fd;
+}
+
 .draw-top-center {
     display: inline-flex;
     align-items: center;
@@ -3102,6 +3128,30 @@ html, body {
     display: grid;
     grid-template-columns: 168px 1fr 310px;
     gap: 12px;
+}
+
+.draw-workspace.scheme-mode {
+    grid-template-columns: 168px 1fr;
+}
+
+.draw-workspace.scheme-mode .draw-sidebar {
+    display: none;
+}
+
+.draw-scheme-section {
+    padding-bottom: 10px;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.draw-scheme-sublabel {
+    margin-top: 6px;
+}
+
+.draw-tool-serif {
+    font-family: Georgia, "Times New Roman", serif;
+    font-style: italic;
+    font-size: 15px;
+    font-weight: 700;
 }
 
 .draw-toolrail {
@@ -3247,6 +3297,113 @@ html, body {
 .draw-zoom-pct:hover {
     color: #fff;
     background: rgba(56, 189, 248, 0.22);
+}
+
+.draw-scheme-tip {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    max-width: calc(100% - 170px);
+    z-index: 4;
+    padding: 6px 11px;
+    border-radius: var(--radius-md);
+    font-size: 11px;
+    color: var(--text-secondary);
+    pointer-events: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.draw-inline-editor {
+    position: absolute;
+    z-index: 12;
+    width: 268px;
+    padding: 10px;
+    border-radius: var(--radius-md);
+    border: 1px solid rgba(56, 189, 248, 0.55);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.draw-arrow-editor-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.draw-arrow-editor-field label {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--text-secondary);
+}
+
+.draw-inline-textarea,
+.draw-inline-input {
+    width: 100%;
+    padding: 7px 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--glass-border);
+    background: rgba(7, 11, 20, 0.8);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    line-height: 1.4;
+    outline: none;
+}
+
+.draw-inline-textarea {
+    resize: vertical;
+    min-height: 52px;
+}
+
+.draw-inline-textarea:focus,
+.draw-inline-input:focus {
+    border-color: rgba(56, 189, 248, 0.7);
+}
+
+.draw-inline-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.draw-cond-chip {
+    padding: 2px 7px;
+    border-radius: 6px;
+    border: 1px solid var(--glass-border);
+    background: rgba(30, 41, 59, 0.72);
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+}
+
+.draw-cond-chip:hover {
+    color: var(--text-primary);
+    border-color: rgba(56, 189, 248, 0.55);
+    background: rgba(56, 189, 248, 0.16);
+}
+
+.draw-inline-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.draw-mini-btn.primary {
+    background: rgba(14, 165, 233, 0.24);
+    border-color: rgba(56, 189, 248, 0.6);
+    color: #e0f2fe;
+}
+
+.draw-mini-btn.primary:hover:not(:disabled) {
+    background: rgba(14, 165, 233, 0.38);
+    color: #ffffff;
 }
 
 .draw-sidebar {
@@ -3420,12 +3577,22 @@ html, body {
     .draw-workspace {
         grid-template-columns: 150px 1fr 250px;
     }
+    .draw-workspace.scheme-mode {
+        grid-template-columns: 150px 1fr;
+    }
 }
 
 @media (max-width: 768px) {
     .draw-workspace {
         grid-template-columns: 1fr;
         grid-template-rows: auto 1fr auto;
+    }
+    .draw-workspace.scheme-mode {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto 1fr;
+    }
+    .draw-scheme-tip {
+        display: none !important;
     }
     .draw-toolrail {
         flex-direction: row;
@@ -3895,4 +4062,55 @@ html, body {
 :root[data-theme="light"] .library-quick-chip:hover,
 :root[data-theme="light"] .library-online-btn:hover:not(:disabled) {
     color: #047857;
+}
+
+/* Synthetic Scheme Mode — Light Theme contrast */
+:root[data-theme="light"] .draw-scheme-icon {
+    color: #7c3aed;
+}
+
+:root[data-theme="light"] .draw-scheme-toggle.active {
+    background: rgba(139, 92, 246, 0.14);
+    border-color: rgba(124, 58, 237, 0.55);
+    color: #5b21b6;
+}
+
+:root[data-theme="light"] .draw-scheme-toggle.active .draw-scheme-icon {
+    color: #6d28d9;
+}
+
+:root[data-theme="light"] .draw-inline-editor {
+    background: rgba(255, 255, 255, 0.96);
+    border-color: rgba(2, 132, 199, 0.5);
+}
+
+:root[data-theme="light"] .draw-inline-textarea,
+:root[data-theme="light"] .draw-inline-input {
+    background: #f8fafc;
+    color: #0f172a;
+    border-color: rgba(15, 23, 42, 0.18);
+}
+
+:root[data-theme="light"] .draw-cond-chip {
+    background: rgba(241, 245, 249, 0.95);
+    color: #334155;
+    border-color: rgba(15, 23, 42, 0.15);
+}
+
+:root[data-theme="light"] .draw-cond-chip:hover {
+    color: #0369a1;
+    background: rgba(14, 165, 233, 0.14);
+    border-color: rgba(2, 132, 199, 0.45);
+}
+
+:root[data-theme="light"] .draw-mini-btn.primary {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+}
+
+:root[data-theme="light"] .draw-mini-btn.primary:hover:not(:disabled) {
+    background: #0369a1;
+    border-color: #0369a1;
+    color: #ffffff;
 }

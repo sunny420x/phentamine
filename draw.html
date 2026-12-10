@@ -40,6 +40,14 @@
                     <span>←</span>
                     <span data-i18n="drawBackStudio">3D Studio</span>
                 </a>
+
+                <button id="schemeModeBtn" class="fasta-open-btn glass-panel draw-scheme-toggle" type="button" aria-pressed="false" title="Toggle Synthetic Scheme Mode">
+                    <svg class="draw-scheme-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M4 9h14l-3.5-3.5"></path>
+                        <path d="M20 15H6l3.5 3.5"></path>
+                    </svg>
+                    <span data-i18n="drawSchemeModeBtn">Synthetic Scheme</span>
+                </button>
             </div>
 
             <div class="draw-top-center glass-panel">
@@ -53,6 +61,10 @@
                 </button>
                 <span class="dock-divider"></span>
                 <button id="centerBtn" class="draw-action-btn" type="button" data-i18n="drawCenter">Center</button>
+                <button id="exportPngBtn" class="draw-action-btn" type="button" title="Export canvas as PNG image" style="display: none;">
+                    <span>⬇</span>
+                    <span data-i18n="drawExportPng">PNG</span>
+                </button>
                 <button id="clearBtn" class="draw-action-btn danger" type="button" data-i18n="clearBtn">Clear</button>
                 <span id="drawAngleBadge" class="draw-angle-badge" style="display: none;">120°</span>
             </div>
@@ -75,9 +87,84 @@
         </header>
 
         <!-- Main Workspace: Left Tools | 2D Canvas | Right IUPAC & SMILES Sidebar -->
-        <main class="draw-workspace">
+        <main id="drawWorkspace" class="draw-workspace">
             <!-- Left Tool Rail -->
             <aside class="draw-toolrail glass-panel" aria-label="Drawing Tools">
+                <!-- Synthetic Scheme Tools (shown in Synthetic Scheme Mode) -->
+                <div id="schemeToolsSection" class="draw-tool-section draw-scheme-section" style="display: none;">
+                    <span class="draw-section-label" data-i18n="drawArrowsLabel">Arrows</span>
+                    <div class="draw-tool-grid">
+                        <button class="draw-tool-btn" data-tool="arrow-right" type="button" title="Forward Reaction Arrow (→) — click or drag">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="3" y1="12" x2="19.5" y2="12"></line>
+                                <polyline points="14.5 7 20 12 14.5 17"></polyline>
+                            </svg>
+                        </button>
+                        <button class="draw-tool-btn" data-tool="arrow-left" type="button" title="Reverse Reaction Arrow (←) — click or drag">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="21" y1="12" x2="4.5" y2="12"></line>
+                                <polyline points="9.5 7 4 12 9.5 17"></polyline>
+                            </svg>
+                        </button>
+                        <button class="draw-tool-btn" data-tool="arrow-eq" type="button" title="Equilibrium / Acid-Base Arrow (⇌) — click or drag">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="4 9.5 20 9.5 15.5 6"></polyline>
+                                <polyline points="20 14.5 4 14.5 8.5 18"></polyline>
+                            </svg>
+                        </button>
+                        <button class="draw-tool-btn" data-tool="arrow-res" type="button" title="Resonance Arrow (↔) — click or drag">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="5" y1="12" x2="19" y2="12"></line>
+                                <polyline points="9 8 4.5 12 9 16"></polyline>
+                                <polyline points="15 8 19.5 12 15 16"></polyline>
+                            </svg>
+                        </button>
+                        <button class="draw-tool-btn" data-tool="arrow-retro" type="button" title="Retrosynthesis Arrow (⇒) — click or drag">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="3.5" y1="9.5" x2="17" y2="9.5"></line>
+                                <line x1="3.5" y1="14.5" x2="17" y2="14.5"></line>
+                                <polyline points="14 6.5 20.5 12 14 17.5"></polyline>
+                            </svg>
+                        </button>
+                        <button class="draw-tool-btn" data-tool="arrow-no" type="button" title="No Reaction Arrow (↛) — click or drag">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <line x1="3" y1="12" x2="19.5" y2="12"></line>
+                                <polyline points="15 7.5 20 12 15 16.5"></polyline>
+                                <line x1="9" y1="7" x2="14" y2="17"></line>
+                                <line x1="14" y1="7" x2="9" y2="17"></line>
+                            </svg>
+                        </button>
+                    </div>
+
+                    <span class="draw-section-label draw-scheme-sublabel" data-i18n="drawSymbolsLabel">Symbols &amp; Text</span>
+                    <div class="draw-tool-grid">
+                        <button class="draw-tool-btn" data-tool="sym-plus" type="button" title="Reaction Plus (+)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                                <line x1="12" y1="5" x2="12" y2="19"></line>
+                                <line x1="5" y1="12" x2="19" y2="12"></line>
+                            </svg>
+                        </button>
+                        <button class="draw-tool-btn" data-tool="sym-heat" type="button" title="Heat / Reflux (Δ)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round">
+                                <polygon points="12 5 20 19 4 19"></polygon>
+                            </svg>
+                        </button>
+                        <button class="draw-tool-btn draw-tool-serif" data-tool="sym-hv" type="button" title="Light / Photochemistry (hν)">hν</button>
+                        <button class="draw-tool-btn" data-tool="text" type="button" title="Text / Reagents (T)">T</button>
+                        <button class="draw-tool-btn" data-tool="arrow-curved" type="button" title="Curved Electron-Pushing Arrow (drag from donor to acceptor)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M4.5 16.5C7 7 15 6.5 18.5 13"></path>
+                                <polyline points="14.5 12.5 19 13.8 19.3 9.2"></polyline>
+                            </svg>
+                        </button>
+                        <button class="draw-tool-btn" data-tool="bracket" type="button" title="Brackets [ ] for Intermediates / Transition States (drag)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <polyline points="8.5 5 5 5 5 19 8.5 19"></polyline>
+                                <polyline points="15.5 5 19 5 19 19 15.5 19"></polyline>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
                 <div class="draw-tool-section">
                     <span class="draw-section-label" data-i18n="drawBondsLabel">Bonds</span>
                     <div class="draw-tool-grid">
@@ -164,6 +251,53 @@
             <!-- Center Interactive 2D Canvas -->
             <section class="draw-canvas-wrap glass-panel" aria-label="2D Molecule Drawing Canvas">
                 <canvas id="drawCanvas"></canvas>
+
+                <!-- Floating Scheme Tip Banner (shown only in Synthetic Scheme Mode) -->
+                <div id="schemeTipBar" class="draw-scheme-tip glass-panel" style="display: none;" data-i18n="drawSchemeTip">
+                    Double-click any arrow to add reagents above/below · Drag a bond with Move (V) to reposition a whole molecule
+                </div>
+
+                <!-- Inline Text / Reagent Editor Popover -->
+                <div id="schemeTextEditor" class="draw-inline-editor glass-panel" style="display: none;">
+                    <textarea id="schemeTextInput" class="draw-inline-textarea" rows="2" spellcheck="false" placeholder="e.g. NaBH4, MeOH (0 °C)"></textarea>
+                    <div class="draw-inline-chips">
+                        <button class="draw-cond-chip" data-insert="Δ" type="button">Δ</button>
+                        <button class="draw-cond-chip" data-insert="hν" type="button">hν</button>
+                        <button class="draw-cond-chip" data-insert="°C" type="button">°C</button>
+                        <button class="draw-cond-chip" data-insert="rt" type="button">rt</button>
+                        <button class="draw-cond-chip" data-insert="cat." type="button">cat.</button>
+                        <button class="draw-cond-chip" data-insert="‡" type="button">‡</button>
+                    </div>
+                    <div class="draw-inline-actions">
+                        <button id="schemeTextCancelBtn" class="draw-mini-btn" type="button" data-i18n="cancelBtn">Cancel</button>
+                        <button id="schemeTextApplyBtn" class="draw-mini-btn primary" type="button" data-i18n="drawApplyBtn">Apply</button>
+                    </div>
+                </div>
+
+                <!-- Inline Arrow Conditions Editor Popover (Above & Below Arrow) -->
+                <div id="schemeArrowEditor" class="draw-inline-editor glass-panel" style="display: none;">
+                    <div class="draw-arrow-editor-field">
+                        <label for="schemeArrowAbove" data-i18n="drawAboveArrow">Above arrow (Reagents)</label>
+                        <input id="schemeArrowAbove" class="draw-inline-input" type="text" spellcheck="false" placeholder="e.g. 1. LiAlH4, THF" />
+                    </div>
+                    <div class="draw-arrow-editor-field">
+                        <label for="schemeArrowBelow" data-i18n="drawBelowArrow">Below arrow (Conditions / Yield)</label>
+                        <input id="schemeArrowBelow" class="draw-inline-input" type="text" spellcheck="false" placeholder="e.g. 2. H3O+, 0 °C · 85%" />
+                    </div>
+                    <div class="draw-inline-chips">
+                        <button class="draw-cond-chip" data-arrow-insert="Δ" type="button">Δ</button>
+                        <button class="draw-cond-chip" data-arrow-insert="hν" type="button">hν</button>
+                        <button class="draw-cond-chip" data-arrow-insert="reflux" type="button">reflux</button>
+                        <button class="draw-cond-chip" data-arrow-insert="rt" type="button">rt</button>
+                        <button class="draw-cond-chip" data-arrow-insert="0 °C" type="button">0 °C</button>
+                        <button class="draw-cond-chip" data-arrow-insert="cat." type="button">cat.</button>
+                    </div>
+                    <div class="draw-inline-actions">
+                        <button id="schemeArrowCancelBtn" class="draw-mini-btn" type="button" data-i18n="cancelBtn">Cancel</button>
+                        <button id="schemeArrowApplyBtn" class="draw-mini-btn primary" type="button" data-i18n="drawApplyBtn">Apply</button>
+                    </div>
+                </div>
+
                 <div class="draw-zoom-controls glass-panel" role="group" aria-label="Canvas Zoom Controls">
                     <button id="zoomOutBtn" class="draw-zoom-btn" type="button" title="Zoom Out (Ctrl + −)">−</button>
                     <button id="zoomResetBtn" class="draw-zoom-pct" type="button" title="Reset Zoom (Ctrl + 0)">100%</button>
@@ -172,7 +306,7 @@
             </section>
 
             <!-- Right Live Preview Sidebar (IUPAC + SMILES + Save to Library) -->
-            <aside class="draw-sidebar glass-panel" aria-label="Live IUPAC and SMILES Preview">
+            <aside id="drawSidebar" class="draw-sidebar glass-panel" aria-label="Live IUPAC and SMILES Preview">
                 <div class="draw-side-header">
                     <span class="receptor-title" data-i18n="drawPreviewTitle">Live Preview</span>
                 </div>
