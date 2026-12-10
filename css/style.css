@@ -3038,6 +3038,15 @@ html, body {
     gap: 10px;
 }
 
+.draw-top-left {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.draw-top-right {
+    flex-shrink: 0;
+}
+
 .draw-brand-link,
 .draw-back-btn {
     text-decoration: none;
@@ -3076,9 +3085,10 @@ html, body {
     gap: 8px;
     padding: 5px 6px 5px 10px;
     border-radius: var(--radius-lg);
-    min-width: 240px;
-    width: 300px;
-    max-width: 34vw;
+    flex: 1 1 200px;
+    min-width: 180px;
+    width: auto;
+    max-width: none;
     transition: border-color 0.15s ease;
 }
 
@@ -3132,6 +3142,8 @@ html, body {
     gap: 6px;
     padding: 6px 10px;
     border-radius: var(--radius-lg);
+    margin-left: auto;
+    flex-shrink: 0;
 }
 
 .draw-action-btn {
