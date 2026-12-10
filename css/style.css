@@ -472,7 +472,7 @@ html, body {
     display: none;
     align-items: center;
     gap: 8px;
-    max-width: 720px;
+    width: 100%;
     padding: 9px 14px;
     border-radius: var(--radius-md);
     background: var(--danger-bg);
@@ -485,6 +485,34 @@ html, body {
 
 .error-banner.visible {
     display: flex;
+}
+
+.error-banner-text {
+    flex: 1;
+    min-width: 0;
+    word-break: break-word;
+}
+
+.error-banner-close {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+    opacity: 0.78;
+    transition: background 0.14s ease, opacity 0.14s ease;
+}
+
+.error-banner-close:hover {
+    opacity: 1;
+    background: rgba(248, 113, 113, 0.24);
 }
 
 /* Search History Strip */
@@ -4144,6 +4172,10 @@ html, body {
     background: #fef2f2;
     border-color: #fca5a5;
     color: #b91c1c;
+}
+
+:root[data-theme="light"] .error-banner-close:hover {
+    background: rgba(220, 38, 38, 0.14);
 }
 
 :root[data-theme="light"] .mol-category,

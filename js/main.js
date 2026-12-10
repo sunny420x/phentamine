@@ -30,6 +30,7 @@ const iupacInput = document.getElementById('iupacInput');
 const searchSubmitBtn = document.getElementById('searchSubmitBtn');
 const errorBanner = document.getElementById('errorBanner');
 const errorText = document.getElementById('errorText');
+const closeErrorBannerBtn = document.getElementById('closeErrorBannerBtn');
 const historyContainer = document.getElementById('historyContainer');
 const clearHistoryBtn = document.getElementById('clearHistoryBtn');
 const historyScrollGroup = document.getElementById('historyScrollGroup');
@@ -3465,6 +3466,7 @@ copyActiveSmilesBtn?.addEventListener('click', async () => {
 });
 
 // Event Listeners
+closeErrorBannerBtn?.addEventListener('click', clearError);
 dockToastCloseBtn?.addEventListener('click', hideDockToast);
 searchForm.addEventListener('submit', (e) => {
     e.preventDefault();
