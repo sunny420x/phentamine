@@ -684,15 +684,65 @@ function getElementColorCss(el) {
     return hexToCss(getElementData(el).color);
 }
 
-function drawBondLine(a1, a2, order, { color = '#cbd5e1', alpha = 1, dashed = false } = {}) {
+/**
+ * Finds the centroid { x, y } of the smallest ring (3..8 atoms) containing `bond`,
+ * so ring double bonds are rendered in classic ACS / ChemDraw style:
+ * full outer edge + inward-offset inset inner double line.
+ */
+function findSmallestRingCentroid(bond) {
+    const start = bond.from;
+    const target = bond.to;
+    const prev = new Map([[start, null]]);
+    const depth = new Map([[start, 0]]);
+    const queue = [start];
+
+    while (queue.length > 0) {
+        const cur = queue.shift();
+        const d = depth.get(cur);
+        if (d >= 7) continue;
+
+        for (const b of bonds) {
+            if (b === bond) continue;
+            let next = null;
+            if (b.from === cur) next = b.to;
+            else if (b.to === cur) next = b.from;
+            else continue;
+
+            if (next === target && d >= 1) {
+                // Reconstruct ring vertex coordinates
+                const ringIds = [target, cur];
+                let p = prev.get(cur);
+                while (p !== null && p !== undefined) {
+                    ringIds.push(p);
+                    p = prev.get(p);
+                }
+                let sx = 0, sy = 0, cnt = 0;
+                for (const id of ringIds) {
+                    const a = getAtomById(id);
+                    if (a) { sx += a.x; sy += a.y; cnt++; }
+                }
+                return cnt >= 3 ? { x: sx / cnt, y: sy / cnt } : null;
+            }
+
+            if (!prev.has(next)) {
+                prev.set(next, cur);
+                depth.set(next, d + 1);
+                queue.push(next);
+            }
+        }
+    }
+    return null;
+}
+
+function drawBondLine(a1, a2, order, { color = '#cbd5e1', alpha = 1, dashed = false, ringCentroid = null } = {}) {
     const dx = a2.x - a1.x;
     const dy = a2.y - a1.y;
     const len = Math.hypot(dx, dy);
     if (len < 1) return;
     const ux = dx / len;
     const uy = dy / len;
-    const nx = -uy;
-    const ny = ux;
+    let nx = -uy;
+    let ny = ux;
 
     // Shorten endpoints slightly if atom has a visible text label
     const trim1 = shouldDrawAtomLabel(a1) ? 12 : 0;
@@ -706,11 +756,39 @@ function drawBondLine(a1, a2, order, { color = '#cbd5e1', alpha = 1, dashed = fa
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = color;
     ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     if (dashed) ctx.setLineDash([5, 4]);
 
-    if (order === 2) {
-        ctx.lineWidth = 2.1;
-        const off = 3.6;
+    if (order === 2 && ringCentroid) {
+        // Classic ACS / ChemDraw ring double bond: full outer bond + inset inner parallel bond toward ring center
+        const midX = (a1.x + a2.x) / 2;
+        const midY = (a1.y + a2.y) / 2;
+        if ((ringCentroid.x - midX) * nx + (ringCentroid.y - midY) * ny < 0) {
+            nx = -nx;
+            ny = -ny;
+        }
+        const inwardOff = 6.4;
+        const inset1 = trim1 > 0 ? trim1 + 2.5 : Math.min(len * 0.2, 9.5);
+        const inset2 = trim2 > 0 ? trim2 + 2.5 : Math.min(len * 0.2, 9.5);
+        const ix1 = a1.x + ux * inset1 + nx * inwardOff;
+        const iy1 = a1.y + uy * inset1 + ny * inwardOff;
+        const ix2 = a2.x - ux * inset2 + nx * inwardOff;
+        const iy2 = a2.y - uy * inset2 + ny * inwardOff;
+
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        ctx.stroke();
+
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.moveTo(ix1, iy1);
+        ctx.lineTo(ix2, iy2);
+        ctx.stroke();
+    } else if (order === 2) {
+        ctx.lineWidth = 2.2;
+        const off = 3.5;
         ctx.beginPath();
         ctx.moveTo(x1 + nx * off, y1 + ny * off);
         ctx.lineTo(x2 + nx * off, y2 + ny * off);
@@ -782,10 +860,19 @@ function draw() {
     if (pointerInside && !dragState && RING_SPECS[activeTool]) {
         const preview = computeRingPreview(activeTool, pointerPos.x, pointerPos.y);
         if (preview) {
+            const pCentroid = preview.pts.reduce(
+                (acc, p) => ({ x: acc.x + p.x / preview.pts.length, y: acc.y + p.y / preview.pts.length }),
+                { x: 0, y: 0 }
+            );
             for (const e of preview.edges) {
                 const p1 = preview.pts[e.fromIdx];
                 const p2 = preview.pts[e.toIdx];
-                drawBondLine(p1, p2, e.order, { color: '#38bdf8', alpha: 0.65, dashed: true });
+                drawBondLine(p1, p2, e.order, {
+                    color: '#38bdf8',
+                    alpha: 0.72,
+                    dashed: true,
+                    ringCentroid: e.order === 2 ? pCentroid : null,
+                });
             }
             for (const p of preview.pts) {
                 ctx.beginPath();
@@ -805,7 +892,8 @@ function draw() {
         const color = isHovered
             ? (activeTool === 'erase' ? '#f87171' : '#38bdf8')
             : '#cbd5e1';
-        drawBondLine(a1, a2, b.order, { color });
+        const ringCentroid = b.order === 2 ? findSmallestRingCentroid(b) : null;
+        drawBondLine(a1, a2, b.order, { color, ringCentroid });
     }
 
     // 3. Draw live bond-drag ghost preview
@@ -880,11 +968,11 @@ function draw() {
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
             ctx.fillText(label, a.x, a.y + 0.5);
-        } else {
-            // Clean vertex dot on carbon corners when hovered or isolated
+        } else if (isHovered) {
+            // Crisp hover indicator on carbon corners (keep corners clean when idle!)
             ctx.beginPath();
-            ctx.arc(a.x, a.y, isHovered ? 3.5 : 2.1, 0, Math.PI * 2);
-            ctx.fillStyle = isHovered ? '#38bdf8' : 'rgba(226, 232, 240, 0.55)';
+            ctx.arc(a.x, a.y, 3.5, 0, Math.PI * 2);
+            ctx.fillStyle = '#38bdf8';
             ctx.fill();
         }
     }
