@@ -31,6 +31,7 @@ const searchSubmitBtn = document.getElementById('searchSubmitBtn');
 const errorBanner = document.getElementById('errorBanner');
 const errorText = document.getElementById('errorText');
 const closeErrorBannerBtn = document.getElementById('closeErrorBannerBtn');
+const topBarEl = document.querySelector('.top-bar');
 const historyContainer = document.getElementById('historyContainer');
 const clearHistoryBtn = document.getElementById('clearHistoryBtn');
 const historyScrollGroup = document.getElementById('historyScrollGroup');
@@ -238,14 +239,32 @@ const renderer = new MoleculeRenderer3D(
     syncFocusLigandButton
 );
 
+function syncSidePanelsTopOffset() {
+    if (!topBarEl) return;
+    requestAnimationFrame(() => {
+        const rect = topBarEl.getBoundingClientRect();
+        const gap = 10; // Uniform 10px gap below .top-bar / .history-strip
+        if (rect.bottom > 0) {
+            document.documentElement.style.setProperty('--panels-top', `${Math.ceil(rect.bottom) + gap}px`);
+        }
+    });
+}
+
+if (topBarEl && typeof ResizeObserver === 'function') {
+    const topBarObserver = new ResizeObserver(() => syncSidePanelsTopOffset());
+    topBarObserver.observe(topBarEl);
+}
+
 function showError(message) {
     errorText.textContent = message;
     errorBanner.classList.add('visible');
+    syncSidePanelsTopOffset();
 }
 
 function clearError() {
     errorBanner.classList.remove('visible');
     errorText.textContent = '';
+    syncSidePanelsTopOffset();
 }
 
 function setLoadingState(loading) {
@@ -3491,7 +3510,9 @@ historyContainer?.addEventListener('wheel', (e) => {
 window.addEventListener('resize', () => {
     updateHistoryScrollControls();
     syncReceptorPanelToastClearance();
+    syncSidePanelsTopOffset();
 });
+syncSidePanelsTopOffset();
 
 function setReceptorPanelCollapsed(collapsed) {
     receptorPanel.classList.toggle('collapsed', collapsed);

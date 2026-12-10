@@ -706,7 +706,7 @@ html, body {
 .left-column {
     position: absolute;
     left: 16px;
-    top: 122px;
+    top: var(--panels-top, 122px);
     bottom: 20px;
     width: 316px;
     z-index: 15;
@@ -715,7 +715,7 @@ html, body {
     justify-content: flex-end;
     gap: 10px;
     pointer-events: none;
-    transition: bottom 0.22s ease;
+    transition: top 0.2s ease, bottom 0.22s ease;
 }
 
 .left-column > * {
@@ -1503,7 +1503,7 @@ html, body {
 .receptor-panel {
     position: absolute;
     right: 16px;
-    top: 122px;
+    top: var(--panels-top, 122px);
     bottom: var(--receptor-bottom, 20px);
     width: 320px;
     padding: 14px;
@@ -1513,7 +1513,7 @@ html, body {
     flex-direction: column;
     gap: 10px;
     overflow: hidden;
-    transition: bottom 0.22s ease;
+    transition: top 0.2s ease, bottom 0.22s ease;
 }
 
 .receptor-panel.collapsed {
@@ -3948,7 +3948,7 @@ html, body {
     }
     .receptor-panel {
         width: 220px;
-        top: 128px;
+        top: var(--panels-top, 128px);
         bottom: var(--receptor-bottom, 76px);
     }
     .dock-toast {
