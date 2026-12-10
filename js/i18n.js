@@ -64,7 +64,7 @@ export const TRANSLATIONS = {
         admetReasonCharged: 'permanent charge',
 
         // Screening Ranking card
-        screeningRanking: 'Screening Ranking',
+        screeningRanking: 'Ranking',
         hitsSingular: '{count} hit',
         hitsPlural: '{count} hits',
 
