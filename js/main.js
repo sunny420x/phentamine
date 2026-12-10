@@ -3486,7 +3486,10 @@ historyContainer?.addEventListener('wheel', (e) => {
         updateHistoryScrollControls();
     }
 }, { passive: false });
-window.addEventListener('resize', updateHistoryScrollControls);
+window.addEventListener('resize', () => {
+    updateHistoryScrollControls();
+    syncReceptorPanelToastClearance();
+});
 
 function setReceptorPanelCollapsed(collapsed) {
     receptorPanel.classList.toggle('collapsed', collapsed);

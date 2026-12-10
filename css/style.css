@@ -679,7 +679,7 @@ html, body {
     position: absolute;
     left: 16px;
     top: 122px;
-    bottom: 84px;
+    bottom: 20px;
     width: 316px;
     z-index: 15;
     display: flex;
@@ -687,6 +687,7 @@ html, body {
     justify-content: flex-end;
     gap: 10px;
     pointer-events: none;
+    transition: bottom 0.22s ease;
 }
 
 .left-column > * {
@@ -1262,7 +1263,7 @@ html, body {
 /* Bottom Control Dock */
 .control-dock {
     position: absolute;
-    bottom: 16px;
+    bottom: 20px;
     left: 50%;
     transform: translateX(-50%);
     z-index: 20;
@@ -3865,7 +3866,7 @@ html, body {
     position: absolute;
     left: 50%;
     transform: translateX(-50%);
-    bottom: 70px;
+    bottom: 76px;
     z-index: 10;
     padding: 5px 11px;
     border-radius: var(--radius-md);
@@ -3875,7 +3876,33 @@ html, body {
     white-space: nowrap;
 }
 
-/* Responsive adjustments */
+/* Responsive adjustments:
+   - >= 1920px: Both side columns extend down to bottom: 20px with centered .control-dock between them
+   - <  1920px: .control-dock stretches full-width left-to-right and both side columns + toast lift above it */
+@media (max-width: 1919px) {
+    .control-dock {
+        left: 16px;
+        right: 16px;
+        bottom: 16px;
+        transform: none;
+        max-width: none;
+        justify-content: safe center;
+        border-radius: var(--radius-lg);
+    }
+    .left-column {
+        bottom: 76px;
+    }
+    .receptor-panel {
+        bottom: var(--receptor-bottom, 76px);
+    }
+    .dock-toast {
+        bottom: 76px;
+    }
+    .controls-hint {
+        bottom: 74px;
+    }
+}
+
 @media (max-width: 960px) {
     .receptor-panel,
     .dock-toast {
@@ -3886,7 +3913,7 @@ html, body {
 @media (max-width: 768px) {
     .left-column {
         width: 220px;
-        bottom: 78px;
+        bottom: 76px;
     }
     .info-card {
         padding: 12px;
@@ -3894,10 +3921,11 @@ html, body {
     .receptor-panel {
         width: 220px;
         top: 128px;
-        bottom: var(--receptor-bottom, 20px);
+        bottom: var(--receptor-bottom, 76px);
     }
     .dock-toast {
         width: 220px;
+        bottom: 76px;
     }
     .controls-hint {
         display: none;
