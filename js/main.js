@@ -1378,13 +1378,14 @@ async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName 
             }
         }
 
+        const hadPreviousDock = Boolean(activeDockResult);
         activeDockResult = data;
         activeDockPoseIdx = 0;
         aiPromptPreviewText = '';
         aiPromptPreviewVisible = false;
         upsertScreeningResult(data);
         if (data.poses?.length > 0) {
-            renderer.setDockedPose(data.poses[0], { focusPocket: true });
+            renderer.setDockedPose(data.poses[0], { focusPocket: !hadPreviousDock });
         }
         setReceptorStatus(null);
     } catch (err) {
@@ -1420,7 +1421,7 @@ function selectScreenedLigand(entry) {
     activeAiError = null;
     aiPromptPreviewText = '';
     aiPromptPreviewVisible = false;
-    renderer.setDockedPose(entry.poses[0], { focusPocket: true });
+    renderer.setDockedPose(entry.poses[0], { focusPocket: false });
     renderScreeningLeaderboard();
     renderProteinRightPanel(activeProteinData);
 }
