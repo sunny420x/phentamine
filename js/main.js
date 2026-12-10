@@ -82,6 +82,7 @@ const dockToastCloseBtn = document.getElementById('dockToastCloseBtn');
 
 // Receptor Affinity / Protein Sequence Panel elements
 const receptorPanel = document.getElementById('receptorPanel');
+const receptorHeader = document.getElementById('receptorHeader');
 const rightPanelTitle = document.getElementById('rightPanelTitle');
 const rightPanelFooter = document.getElementById('rightPanelFooter');
 const receptorMatchBadge = document.getElementById('receptorMatchBadge');
@@ -185,6 +186,7 @@ let aiPromptPreviewVisible = false;
 let aiPromptPreviewText = '';
 const aiSummaryCache = new Map();
 let lastReceptorPayload = null;
+let receptorLoadedSmiles = null;
 let historyItems = [];
 let historyApiAvailable = true;
 let isResolving = false;
@@ -724,6 +726,7 @@ async function loadReceptorAffinity(smiles, { forceRefresh = false } = {}) {
     }
     receptorAbortController = new AbortController();
     const { signal } = receptorAbortController;
+    receptorLoadedSmiles = smiles;
 
     refreshReceptorsBtn.disabled = true;
     receptorMatchBadge.textContent = '...';
@@ -774,6 +777,7 @@ async function loadReceptorAffinity(smiles, { forceRefresh = false } = {}) {
         }
     } catch (err) {
         if (err.name === 'AbortError') return;
+        receptorLoadedSmiles = null;
         receptorMatchBadge.textContent = '0/10';
         receptorSourceText.textContent = t('connectionFailed');
         setReceptorStatus(t('failedReceptorLoad'), { isError: true, showRetry: true });
@@ -2113,6 +2117,7 @@ function applyImportedProtein(data, rawFastaText = null, { skipUrlSync = false, 
     }
 
     updateLigandControlVisibility();
+    setReceptorPanelCollapsed(false);
     renderProteinRightPanel(data);
     if (!skipUrlSync) {
         syncUrlState({ replace: replaceUrl });
@@ -2147,13 +2152,14 @@ function applyImportedMolecule(data) {
     });
 
     if (data.smiles) {
-        loadReceptorAffinity(data.smiles, { forceRefresh: false });
+        resetReceptorPanelForNewMolecule();
     } else {
+        resetReceptorPanelForNewMolecule();
         receptorMatchBadge.textContent = '0/10';
         receptorChemblLink.style.display = 'none';
-        receptorSourceText.textContent = 'Imported 3D Coordinates';
+        receptorSourceText.textContent = t('importedCoords');
         receptorList.innerHTML = '';
-        setReceptorStatus('Imported 3D file has no SMILES tag for ChEMBL lookup.');
+        setReceptorStatus(t('importedNoSmiles'));
     }
     renderHistoryPills();
     syncUrlState({ replace: false });
@@ -2633,8 +2639,7 @@ function renderLibraryModal() {
                     closeLibraryModal();
                     activeProteinTab = 'docking';
                     if (receptorPanel.classList.contains('collapsed')) {
-                        receptorPanel.classList.remove('collapsed');
-                        toggleReceptorPanelBtn.textContent = '−';
+                        setReceptorPanelCollapsed(false);
                     }
                     renderProteinRightPanel(activeProteinData);
                     runDockingRequest({
@@ -2958,8 +2963,8 @@ async function renderFromSmiles(
         syncUrlState({ replace: replaceUrl });
     }
 
-    // Fetch human receptor affinity profile asynchronously (PubChem -> ChEMBL + DB cache)
-    loadReceptorAffinity(parsed.smiles, { forceRefresh: false });
+    // Keep Receptor Affinity folded as a dropdown and defer ChEMBL fetch until user expands it
+    resetReceptorPanelForNewMolecule();
 
     if (recordHistory) {
         await saveSearchToHistory({
@@ -3221,17 +3226,52 @@ clearHistoryBtn.addEventListener('click', () => {
     clearAllHistory();
 });
 
-refreshReceptorsBtn.addEventListener('click', () => {
+function setReceptorPanelCollapsed(collapsed) {
+    receptorPanel.classList.toggle('collapsed', collapsed);
+    toggleReceptorPanelBtn.textContent = collapsed ? '▾' : '▴';
+    toggleReceptorPanelBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+
+    if (!collapsed && currentViewKind === 'molecule' && activeSmiles && receptorLoadedSmiles !== activeSmiles) {
+        loadReceptorAffinity(activeSmiles, { forceRefresh: false });
+    }
+}
+
+function resetReceptorPanelForNewMolecule() {
+    if (receptorAbortController) {
+        receptorAbortController.abort();
+        receptorAbortController = null;
+    }
+    receptorLoadedSmiles = null;
+    lastReceptorPayload = null;
+    receptorMatchBadge.textContent = '—/10';
+    receptorChemblLink.style.display = 'none';
+    receptorSourceText.textContent = 'ChEMBL · Human';
+    receptorList.innerHTML = '';
+    setReceptorStatus(null);
+    setReceptorPanelCollapsed(true);
+}
+
+refreshReceptorsBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
     if (currentViewKind === 'protein' && activeFastaText) {
         loadProteinFASTA(activeFastaText, { recordIndex: activeFastaIndex, forceRefresh: true });
     } else if (activeSmiles) {
+        if (receptorPanel.classList.contains('collapsed')) {
+            receptorPanel.classList.remove('collapsed');
+            toggleReceptorPanelBtn.textContent = '▴';
+            toggleReceptorPanelBtn.setAttribute('aria-expanded', 'true');
+        }
         loadReceptorAffinity(activeSmiles, { forceRefresh: true });
     }
 });
 
-toggleReceptorPanelBtn.addEventListener('click', () => {
-    const collapsed = receptorPanel.classList.toggle('collapsed');
-    toggleReceptorPanelBtn.textContent = collapsed ? '+' : '−';
+toggleReceptorPanelBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setReceptorPanelCollapsed(!receptorPanel.classList.contains('collapsed'));
+});
+
+receptorHeader?.addEventListener('click', () => {
+    setReceptorPanelCollapsed(!receptorPanel.classList.contains('collapsed'));
 });
 
 toggleScreeningPanelBtn.addEventListener('click', () => {

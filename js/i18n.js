@@ -17,7 +17,7 @@ export const TRANSLATIONS = {
         importLabel: 'FASTA / SDF / PDB',
         exportTag: 'EXPORT',
         libraryBtn: 'Library',
-        molDrawBtn: 'MolDraw',
+        drawBtn: 'Draw',
         historyLabel: 'History:',
         clearAll: 'Clear All',
         historyEmpty: 'No search history yet — enter an IUPAC name above to generate a 3D molecule',
@@ -264,8 +264,8 @@ export const TRANSLATIONS = {
         clearHistErr: 'Unable to clear search history',
         exportFailedErr: 'Unable to export structure file',
 
-        // MolDraw (/draw)
-        drawSubtitle: 'MolDraw 2D Sketcher',
+        // Draw (/draw)
+        drawSubtitle: '2D Molecule Sketcher',
         drawBackStudio: '3D Studio',
         drawUndo: 'Undo',
         drawRedo: 'Redo',
@@ -301,7 +301,7 @@ export const TRANSLATIONS = {
         importLabel: 'FASTA / SDF / PDB',
         exportTag: 'ส่งออก',
         libraryBtn: 'คลังข้อมูล',
-        molDrawBtn: 'วาดโมเลกุล',
+        drawBtn: 'วาดโมเลกุล',
         historyLabel: 'ประวัติ:',
         clearAll: 'ล้างทั้งหมด',
         historyEmpty: 'ยังไม่มีประวัติการค้นหา — กรอกชื่อ IUPAC ด้านบนเพื่อสร้างโมเลกุล 3 มิติ',
@@ -548,8 +548,8 @@ export const TRANSLATIONS = {
         clearHistErr: 'ไม่สามารถล้างประวัติการค้นหาได้',
         exportFailedErr: 'ไม่สามารถส่งออกไฟล์โครงสร้างได้',
 
-        // MolDraw (/draw)
-        drawSubtitle: 'MolDraw วาดโครงสร้าง 2 มิติ',
+        // Draw (/draw)
+        drawSubtitle: 'วาดโครงสร้าง 2 มิติ',
         drawBackStudio: 'กลับหน้า 3 มิติ',
         drawUndo: 'ย้อนกลับ',
         drawRedo: 'ทำซ้ำ',

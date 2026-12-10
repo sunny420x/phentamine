@@ -302,15 +302,15 @@ html, body {
     flex-shrink: 0;
 }
 
-.moldraw-open-btn {
+.draw-open-btn {
     text-decoration: none;
 }
 
-.moldraw-open-btn:hover {
+.draw-open-btn:hover {
     border-color: rgba(16, 185, 129, 0.55);
 }
 
-.moldraw-btn-icon {
+.draw-btn-icon {
     width: 14px;
     height: 14px;
     color: #34d399;
@@ -1257,10 +1257,17 @@ html, body {
 
 .receptor-panel.collapsed {
     bottom: auto;
-    width: 240px;
+    width: 250px;
+    padding: 10px 14px;
 }
 
-.receptor-panel.collapsed .receptor-body {
+.receptor-panel.collapsed:hover {
+    background: var(--glass-bg-hover);
+    border-color: rgba(56, 189, 248, 0.45);
+}
+
+.receptor-panel.collapsed .receptor-body,
+.receptor-panel.collapsed #refreshReceptorsBtn {
     display: none;
 }
 
@@ -1270,6 +1277,8 @@ html, body {
     justify-content: space-between;
     gap: 8px;
     flex-shrink: 0;
+    cursor: pointer;
+    user-select: none;
 }
 
 .receptor-title-group {
@@ -2961,7 +2970,7 @@ html, body {
 }
 
 /* =========================================================================
-   MolDraw 2D Molecule Sketcher Page (/draw)
+   2D Molecule Sketcher Page (/draw)
    ========================================================================= */
 .draw-shell {
     width: 100vw;

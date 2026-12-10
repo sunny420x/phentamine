@@ -112,7 +112,7 @@ export function createApp() {
         });
     });
 
-    // Render 2D Molecule Sketcher (/draw — MolDraw)
+    // Render 2D Molecule Sketcher (/draw)
     app.get('/draw', (req, res) => {
         const rawPublicUrl = (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
         const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
@@ -122,7 +122,7 @@ export function createApp() {
         const siteOrigin = rawPublicUrl || `${proto}://${host}`;
 
         res.render('draw.html', {
-            title: 'Phetamine — MolDraw 2D Molecule Sketcher',
+            title: 'Phetamine — 2D Molecule Sketcher',
             description: 'Draw custom 2D chemical structures with angle snapping, ring templates, live IUPAC & SMILES resolution, and 1-click export to 3D Studio and AutoDock Vina.',
             ogUrl: `${siteOrigin}/draw`,
             ogImageUrl: `${siteOrigin}/og-image.png`,

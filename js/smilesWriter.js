@@ -211,7 +211,7 @@ export function graphToSMILES(atoms = [], bonds = []) {
 
 /**
  * Converts a SMILES string into a clean 2D heavy-atom graph centered at (cx, cy)
- * scaled to `bondLength` px (used when opening a molecule from 3D Studio into MolDraw).
+ * scaled to `bondLength` px (used when opening a molecule from 3D Studio into Draw).
  */
 export function smilesTo2DGraph(smilesStr, { cx = 400, cy = 300, bondLength = 56 } = {}) {
     const parsed = parseSMILES(smilesStr);

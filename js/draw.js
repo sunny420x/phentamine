@@ -1,6 +1,6 @@
 /**
- * moldraw.js
- * Interactive 2D Chemical Structure Sketcher (/draw — MolDraw) for Phetamine.
+ * draw.js
+ * Interactive 2D Chemical Structure Sketcher (/draw) for Phetamine.
  *
  * Features:
  * - 30° angle-snapping bond drawing (gives exact 120° zig-zag & ring angles)
@@ -1172,7 +1172,7 @@ function boot() {
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
 
-    // Optional: load molecule from ?smiles=... if user clicked "MolDraw" while viewing a molecule
+    // Optional: load molecule from ?smiles=... if user clicked "Draw" while viewing a molecule
     const params = new URLSearchParams(window.location.search);
     const initSmiles = (params.get('smiles') || '').trim();
     const initName = (params.get('name') || '').trim();
@@ -1195,7 +1195,7 @@ function boot() {
                 return;
             }
         } catch (err) {
-            console.warn('Unable to pre-load SMILES into MolDraw:', err);
+            console.warn('Unable to pre-load SMILES into Draw:', err);
         }
     }
 
