@@ -624,7 +624,7 @@ export const TRANSLATIONS = {
         drawSmilesInputPlaceholder: 'ใส่ SMILES เพื่อวาดทันที (เช่น c1ccccc1O)...',
         drawLoadSmilesBtn: 'วาด',
         drawInvalidSmiles: 'รูปแบบ SMILES ไม่ถูกต้อง',
-        drawRedock3dBtn: 'นำกลับไป Dock & เทียบผลใน 3D →',
+        drawRedock3dBtn: 'นำกลับไปคำนวณใหม่ →',
         smilesCardMol: 'SMILES โมเลกุลปัจจุบัน',
         smilesCardLigand: 'SMILES ลิแกนด์ที่กำลัง Dock',
         editSmilesBtn: 'แก้ไข',
