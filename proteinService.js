@@ -696,6 +696,326 @@ export async function resolveProteinFromFASTA(rawFasta, { recordIndex = 0, force
     };
 }
 
+// --- Online Protein Search & Direct Import (UniProt REST API + RCSB PDB Search/Data API) ---
+
+function isLikelyUniProtAccession(str) {
+    return /^([OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})$/i.test((str || '').trim());
+}
+
+function isLikelyPdbId(str) {
+    return /^[0-9][A-Za-z0-9]{3}$/.test((str || '').trim());
+}
+
+async function queryUniProtOnce(uniprotQuery, limit) {
+    const params = new URLSearchParams({
+        query: uniprotQuery,
+        fields: 'accession,id,protein_name,gene_names,organism_name,length,xref_pdb',
+        format: 'json',
+        size: String(limit),
+    });
+    const url = `https://rest.uniprot.org/uniprotkb/search?${params.toString()}`;
+    const res = await fetch(url, {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+        throw new Error(`UniProt API error (HTTP ${res.status})`);
+    }
+    const data = await res.json();
+    const list = Array.isArray(data?.results) ? data.results : [];
+    return list.map((r) => {
+        const recName = r.proteinDescription?.recommendedName?.fullName?.value
+            || r.proteinDescription?.submissionNames?.[0]?.fullName?.value
+            || r.proteinDescription?.alternativeNames?.[0]?.fullName?.value
+            || r.uniProtkbId
+            || r.primaryAccession;
+        const gene = r.genes?.[0]?.geneName?.value || null;
+        const pdbIds = (r.uniProtKBCrossReferences || [])
+            .filter((x) => x.database === 'PDB' && x.id)
+            .map((x) => String(x.id).toUpperCase())
+            .slice(0, 5);
+        return {
+            provider: 'uniprot',
+            uniprotId: r.primaryAccession,
+            entryId: r.uniProtkbId || null,
+            pdbId: pdbIds[0] || null,
+            pdbIds,
+            name: recName,
+            gene,
+            organism: r.organism?.scientificName || null,
+            length: r.sequence?.length || null,
+            resolution: null,
+            method: null,
+            externalUrl: `https://www.uniprot.org/uniprotkb/${r.primaryAccession}`,
+        };
+    });
+}
+
+export async function searchUniProtProteins(rawQuery, { humanOnly = true, limit = 12 } = {}) {
+    const q = String(rawQuery || '').trim();
+    if (!q) return [];
+    const safeLimit = Math.max(1, Math.min(25, Number.parseInt(limit, 10) || 12));
+
+    if (isLikelyUniProtAccession(q)) {
+        return queryUniProtOnce(`accession:${q.toUpperCase()}`, safeLimit);
+    }
+
+    const sanitized = q.replace(/["()]/g, ' ').trim();
+    if (!sanitized) return [];
+
+    if (humanOnly) {
+        const humanHits = await queryUniProtOnce(`(${sanitized}) AND reviewed:true AND organism_id:9606`, safeLimit);
+        if (humanHits.length > 0) return humanHits;
+    }
+
+    // Fallback to all reviewed Swiss-Prot entries across species (e.g. GFP, bacterial/viral proteins)
+    const reviewedHits = await queryUniProtOnce(`(${sanitized}) AND reviewed:true`, safeLimit);
+    if (reviewedHits.length > 0) return reviewedHits;
+
+    return queryUniProtOnce(`(${sanitized})`, safeLimit);
+}
+
+async function fetchRCSBEntrySummaries(pdbIds) {
+    if (!Array.isArray(pdbIds) || pdbIds.length === 0) return [];
+    const query = `
+        query($ids: [String!]!) {
+            entries(entry_ids: $ids) {
+                rcsb_id
+                struct { title }
+                exptl { method }
+                rcsb_entry_info {
+                    resolution_combined
+                    deposited_polymer_monomer_count
+                }
+                polymer_entities {
+                    rcsb_polymer_entity { pdbx_description }
+                    rcsb_entity_source_organism { ncbi_scientific_name }
+                    rcsb_polymer_entity_container_identifiers { uniprot_ids }
+                }
+            }
+        }
+    `;
+    const res = await fetch('https://data.rcsb.org/graphql', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ query, variables: { ids: pdbIds } }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+        throw new Error(`RCSB Data API error (HTTP ${res.status})`);
+    }
+    const json = await res.json();
+    const entries = Array.isArray(json?.data?.entries) ? json.data.entries : [];
+
+    return entries.filter(Boolean).map((e) => {
+        const entities = Array.isArray(e.polymer_entities) ? e.polymer_entities : [];
+        let organism = null;
+        let uniprotId = null;
+        let entityDesc = null;
+        for (const ent of entities) {
+            if (!entityDesc && ent?.rcsb_polymer_entity?.pdbx_description) {
+                entityDesc = ent.rcsb_polymer_entity.pdbx_description;
+            }
+            if (!organism && ent?.rcsb_entity_source_organism?.[0]?.ncbi_scientific_name) {
+                organism = ent.rcsb_entity_source_organism[0].ncbi_scientific_name;
+            }
+            if (!uniprotId && ent?.rcsb_polymer_entity_container_identifiers?.uniprot_ids?.[0]) {
+                uniprotId = ent.rcsb_polymer_entity_container_identifiers.uniprot_ids[0];
+            }
+        }
+        const rawRes = e.rcsb_entry_info?.resolution_combined?.[0];
+        return {
+            provider: 'rcsb',
+            pdbId: e.rcsb_id,
+            pdbIds: [e.rcsb_id],
+            uniprotId,
+            entryId: null,
+            name: e.struct?.title || entityDesc || e.rcsb_id,
+            gene: null,
+            organism,
+            length: e.rcsb_entry_info?.deposited_polymer_monomer_count || null,
+            resolution: Number.isFinite(rawRes) ? Number(rawRes.toFixed(2)) : null,
+            method: e.exptl?.[0]?.method || null,
+            externalUrl: `https://www.rcsb.org/structure/${e.rcsb_id}`,
+        };
+    });
+}
+
+export async function searchRCSBProteins(rawQuery, { limit = 12 } = {}) {
+    const q = String(rawQuery || '').trim();
+    if (!q) return [];
+    const safeLimit = Math.max(1, Math.min(25, Number.parseInt(limit, 10) || 12));
+
+    if (isLikelyPdbId(q)) {
+        return fetchRCSBEntrySummaries([q.toUpperCase()]);
+    }
+
+    const body = {
+        query: {
+            type: 'terminal',
+            service: 'full_text',
+            parameters: { value: q },
+        },
+        request_options: {
+            paginate: { start: 0, rows: safeLimit },
+            sort: [{ sort_by: 'score', direction: 'desc' }],
+        },
+        return_type: 'entry',
+    };
+
+    const res = await fetch('https://search.rcsb.org/rcsbsearch/v2/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (res.status === 204) return [];
+    if (!res.ok) {
+        throw new Error(`RCSB Search API error (HTTP ${res.status})`);
+    }
+    const data = await res.json();
+    const ids = (data?.result_set || []).map((r) => r.identifier).filter(Boolean).slice(0, safeLimit);
+    if (ids.length === 0) return [];
+    return fetchRCSBEntrySummaries(ids);
+}
+
+export async function searchExternalProteins(rawQuery, { provider = 'uniprot', humanOnly = true, limit = 12 } = {}) {
+    const q = String(rawQuery || '').trim();
+    if (!q) return { provider, query: q, results: [] };
+
+    const effectiveProvider = provider === 'rcsb' || (provider === 'auto' && isLikelyPdbId(q))
+        ? 'rcsb'
+        : 'uniprot';
+
+    const results = effectiveProvider === 'rcsb'
+        ? await searchRCSBProteins(q, { limit })
+        : await searchUniProtProteins(q, { humanOnly, limit });
+
+    return {
+        provider: effectiveProvider,
+        query: q,
+        results,
+    };
+}
+
+/**
+ * Downloads a protein directly from RCSB PDB (by PDB ID) or UniProt + AlphaFold DB (by UniProt ID),
+ * caches its .pdb coordinates on disk and in SQLite, and returns the standard protein payload.
+ */
+export async function importExternalProtein({
+    provider = 'uniprot',
+    uniprotId = null,
+    pdbId = null,
+    name = null,
+    organism = null,
+    gene = null,
+} = {}) {
+    const cleanPdb = pdbId ? String(pdbId).trim().toUpperCase() : null;
+    const cleanUniProt = uniprotId ? String(uniprotId).trim().toUpperCase() : null;
+
+    if (provider === 'rcsb' || (cleanPdb && !cleanUniProt)) {
+        if (!cleanPdb || !isLikelyPdbId(cleanPdb)) {
+            throw new Error('Invalid PDB ID (expected 4 characters, e.g. 7JVR)');
+        }
+        const pdbUrl = `https://files.rcsb.org/download/${encodeURIComponent(cleanPdb)}.pdb`;
+        const pdbRes = await fetch(pdbUrl, {
+            signal: AbortSignal.timeout(15000),
+        });
+        if (!pdbRes.ok) {
+            // Very large structures on RCSB may only have mmCIF (not legacy .pdb). If we have a UniProt ID, fall back cleanly!
+            if (pdbRes.status === 404 && cleanUniProt) {
+                return importExternalProtein({
+                    provider: 'uniprot',
+                    uniprotId: cleanUniProt,
+                    name,
+                    organism,
+                    gene,
+                });
+            }
+            throw new Error(`Unable to download PDB ${cleanPdb} from RCSB (HTTP ${pdbRes.status}). Very large complexes may only be available in mmCIF format.`);
+        }
+
+        const pdbText = await pdbRes.text();
+        const structure = parsePDBStructure(pdbText, { isAlphaFold: false });
+        if (!structure) {
+            throw new Error(`PDB ${cleanPdb} contains no C-alpha protein backbone records.`);
+        }
+
+        const primaryChain = structure.chains[0];
+        const sequence = (primaryChain?.residues || [])
+            .map((r) => (AMINO_ACIDS[r.aa] ? r.aa : 'A'))
+            .join('');
+        const stats = computeProteinStats(sequence || 'ALA');
+
+        // Include PDB ID in seqHash so different experimental structures of the same protein can coexist in Library
+        const seqHash = crypto.createHash('sha256').update(`rcsb:${cleanPdb}:${sequence}`).digest('hex').slice(0, 24);
+        try {
+            fs.writeFileSync(path.join(PDB_CACHE_DIR, `${seqHash}.pdb`), pdbText, 'utf8');
+        } catch {
+            // Non-fatal
+        }
+
+        const titleLine = pdbText.split(/\r?\n/).find((l) => l.startsWith('TITLE'));
+        const pdbTitle = titleLine ? titleLine.slice(10).trim() : null;
+        const displayName = (name || pdbTitle || `RCSB PDB ${cleanPdb}`).slice(0, 180);
+
+        const payload = {
+            kind: 'protein',
+            seqHash,
+            header: `>rcsb|${cleanPdb}|${displayName}`,
+            name: displayName,
+            sequence,
+            stats,
+            source: `RCSB PDB (${cleanPdb})`,
+            uniprotId: cleanUniProt,
+            pdbId: cleanPdb,
+            organism: organism || null,
+            gene: gene || null,
+            externalUrl: `https://www.rcsb.org/structure/${cleanPdb}`,
+            structure,
+            isSchematicFallback: false,
+            records: [{
+                index: 0,
+                name: displayName,
+                uniprotId: cleanUniProt,
+                length: stats.length,
+            }],
+            selectedIndex: 0,
+        };
+
+        saveProteinCache({
+            seqHash,
+            uniprotId: payload.uniprotId,
+            pdbId: payload.pdbId,
+            source: payload.source,
+            payload,
+        });
+
+        return payload;
+    }
+
+    if (!cleanUniProt) {
+        throw new Error('Please provide a UniProt ID or PDB ID to import');
+    }
+
+    const fastaUrl = `https://rest.uniprot.org/uniprotkb/${encodeURIComponent(cleanUniProt)}.fasta`;
+    const fastaRes = await fetch(fastaUrl, {
+        headers: { Accept: 'text/plain' },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!fastaRes.ok) {
+        throw new Error(`Unable to fetch FASTA for UniProt ${cleanUniProt} (HTTP ${fastaRes.status})`);
+    }
+    const fastaText = await fastaRes.text();
+    const resolved = await resolveProteinFromFASTA(fastaText, { recordIndex: 0, forceRefresh: false });
+    return {
+        ...resolved,
+        name: name || resolved.name,
+        organism: organism || resolved.organism,
+        gene: gene || resolved.gene,
+    };
+}
+
 export const SAMPLE_PROTEIN_FASTAS = [
     {
         id: 'DRD2',

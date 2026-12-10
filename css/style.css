@@ -2167,7 +2167,7 @@ html, body {
 
 .library-folder-tabs {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(3, 1fr);
     gap: 8px;
 }
 
@@ -2205,6 +2205,11 @@ html, body {
     border-color: rgba(168, 85, 247, 0.55);
 }
 
+.library-folder-btn[data-folder="online"].active {
+    background: rgba(16, 185, 129, 0.16);
+    border-color: rgba(16, 185, 129, 0.55);
+}
+
 .library-folder-icon {
     width: 16px;
     height: 16px;
@@ -2217,6 +2222,10 @@ html, body {
 
 .library-folder-icon.prot-folder {
     color: #c084fc;
+}
+
+.library-folder-icon.online-folder {
+    color: #34d399;
 }
 
 .library-folder-count {
@@ -2440,6 +2449,166 @@ html, body {
     border: 1px dashed rgba(148, 163, 184, 0.2);
     border-radius: var(--radius-md);
     background: rgba(15, 23, 42, 0.38);
+}
+
+/* Online Protein Search Bar & Result Cards inside Library Modal */
+.library-online-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.library-online-form {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.library-provider-select {
+    padding: 9px 10px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--glass-border);
+    background: rgba(15, 23, 42, 0.85);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    outline: none;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.library-provider-select:focus {
+    border-color: rgba(16, 185, 129, 0.6);
+}
+
+.library-online-submit {
+    padding: 9px 14px;
+    font-size: 12.5px;
+    flex-shrink: 0;
+}
+
+.library-online-quick {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.library-quick-label {
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.library-quick-chip {
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--glass-border);
+    background: rgba(30, 41, 59, 0.6);
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    cursor: pointer;
+    transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+
+.library-quick-chip:hover {
+    color: #6ee7b7;
+    border-color: rgba(16, 185, 129, 0.5);
+    background: rgba(16, 185, 129, 0.12);
+}
+
+.library-grid.online-list {
+    grid-template-columns: 1fr;
+}
+
+.library-online-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--glass-border);
+    background: rgba(15, 23, 42, 0.62);
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.library-online-card:hover {
+    background: rgba(30, 41, 59, 0.78);
+    border-color: rgba(16, 185, 129, 0.48);
+}
+
+.library-online-info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.library-online-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.library-online-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-primary);
+    line-height: 1.3;
+}
+
+.library-online-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.library-online-btn {
+    padding: 6px 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--glass-border);
+    background: rgba(30, 41, 59, 0.72);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.library-online-btn:hover:not(:disabled) {
+    border-color: rgba(16, 185, 129, 0.55);
+    background: rgba(16, 185, 129, 0.16);
+    color: #a7f3d0;
+}
+
+.library-online-btn.primary {
+    border-color: rgba(56, 189, 248, 0.45);
+    background: rgba(14, 165, 233, 0.2);
+    color: #bae6fd;
+}
+
+.library-online-btn.primary:hover:not(:disabled) {
+    border-color: rgba(56, 189, 248, 0.75);
+    background: rgba(14, 165, 233, 0.34);
+    color: #fff;
+}
+
+.library-online-btn:disabled {
+    opacity: 0.6;
+    cursor: wait;
+}
+
+.library-status.success {
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(16, 185, 129, 0.38);
+    color: #a7f3d0;
 }
 
 /* Controls Hint */

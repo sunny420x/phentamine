@@ -334,9 +334,17 @@
                         <span data-i18n="libraryFolderProteins">Proteins</span>
                         <span id="libraryProtCount" class="library-folder-count">0</span>
                     </button>
+                    <button class="library-folder-btn" data-folder="online" role="tab" aria-selected="false" type="button">
+                        <svg class="library-folder-icon online-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            <line x1="2" y1="12" x2="22" y2="12"></line>
+                            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+                        </svg>
+                        <span data-i18n="libraryFolderOnline">Online Search</span>
+                    </button>
                 </div>
 
-                <div class="library-search-wrap">
+                <div id="libraryLocalSearchWrap" class="library-search-wrap">
                     <input
                         id="librarySearchInput"
                         class="library-search-input"
@@ -345,6 +353,33 @@
                         autocomplete="off"
                         placeholder="Search by name, formula, PDB/UniProt ID, or SMILES..."
                     />
+                </div>
+
+                <div id="libraryOnlineBar" class="library-online-bar" style="display: none;">
+                    <form id="libraryOnlineForm" class="library-online-form" autocomplete="off">
+                        <select id="libraryProviderSelect" class="library-provider-select" aria-label="External protein database">
+                            <option value="uniprot" data-i18n="libraryProviderUniprot">UniProt (Human)</option>
+                            <option value="rcsb" data-i18n="libraryProviderRcsb">RCSB PDB (3D)</option>
+                        </select>
+                        <input
+                            id="libraryOnlineInput"
+                            class="library-search-input"
+                            type="search"
+                            spellcheck="false"
+                            autocomplete="off"
+                            placeholder="Search protein name, gene, UniProt or PDB ID (e.g. DRD2, ACE2, 7JVR)..."
+                        />
+                        <button id="libraryOnlineSearchBtn" class="btn-primary library-online-submit" type="submit" data-i18n="libraryOnlineSearchBtn">Search</button>
+                    </form>
+                    <div class="library-online-quick">
+                        <span class="library-quick-label" data-i18n="libraryOnlineQuickLabel">Quick search:</span>
+                        <button type="button" class="library-quick-chip" data-query="DRD2" data-provider="uniprot">DRD2</button>
+                        <button type="button" class="library-quick-chip" data-query="HTR2A" data-provider="uniprot">HTR2A</button>
+                        <button type="button" class="library-quick-chip" data-query="GABRA1" data-provider="uniprot">GABA-A</button>
+                        <button type="button" class="library-quick-chip" data-query="ACE2" data-provider="uniprot">ACE2</button>
+                        <button type="button" class="library-quick-chip" data-query="EGFR" data-provider="uniprot">EGFR</button>
+                        <button type="button" class="library-quick-chip" data-query="7JVR" data-provider="rcsb">PDB: 7JVR</button>
+                    </div>
                 </div>
 
                 <div id="libraryStatus" class="library-status" style="display: none;"></div>

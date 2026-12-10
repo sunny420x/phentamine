@@ -23,7 +23,12 @@ import {
 import { computeMoleculeInfo } from './js/chemistry.js';
 import { resolveIUPACToSMILES } from './iupacResolver.js';
 import { getReceptorAffinityProfile } from './receptorService.js';
-import { resolveProteinFromFASTA, SAMPLE_PROTEIN_FASTAS } from './proteinService.js';
+import {
+    resolveProteinFromFASTA,
+    SAMPLE_PROTEIN_FASTAS,
+    searchExternalProteins,
+    importExternalProtein,
+} from './proteinService.js';
 import {
     checkDockingTools,
     runMolecularDocking,
@@ -399,6 +404,65 @@ export function createApp() {
             molecules: listHistory(limit),
             proteins: listProteinLibrary(limit),
         });
+    });
+
+    app.get('/api/library/proteins/search', async (req, res) => {
+        const q = typeof req.query?.q === 'string' ? req.query.q.trim() : '';
+        if (!q || q.length > 200) {
+            return res.status(400).json({ error: 'Please enter a protein name, gene symbol, UniProt ID, or PDB ID' });
+        }
+        const rawProvider = typeof req.query?.provider === 'string' ? req.query.provider.trim().toLowerCase() : 'uniprot';
+        const provider = rawProvider === 'rcsb' || rawProvider === 'auto' ? rawProvider : 'uniprot';
+        const humanOnly = req.query?.humanOnly !== '0' && req.query?.humanOnly !== 'false';
+        const limit = req.query?.limit ?? 12;
+
+        try {
+            const payload = await searchExternalProteins(q, { provider, humanOnly, limit });
+            res.set('Cache-Control', 'no-store');
+            return res.json(payload);
+        } catch (err) {
+            return res.status(502).json({
+                error: err?.message || 'Unable to search external protein database',
+            });
+        }
+    });
+
+    app.post('/api/library/proteins/import', async (req, res) => {
+        try {
+            const provider = req.body?.provider === 'rcsb' ? 'rcsb' : 'uniprot';
+            const uniprotId = typeof req.body?.uniprotId === 'string' ? req.body.uniprotId.trim() : null;
+            const pdbId = typeof req.body?.pdbId === 'string' ? req.body.pdbId.trim() : null;
+            const name = typeof req.body?.name === 'string' ? req.body.name.trim() : null;
+            const organism = typeof req.body?.organism === 'string' ? req.body.organism.trim() : null;
+            const gene = typeof req.body?.gene === 'string' ? req.body.gene.trim() : null;
+
+            if (!uniprotId && !pdbId) {
+                return res.status(400).json({ error: 'UniProt ID or PDB ID is required' });
+            }
+
+            const protein = await importExternalProtein({
+                provider,
+                uniprotId,
+                pdbId,
+                name,
+                organism,
+                gene,
+            });
+
+            let libraryItem = null;
+            try {
+                libraryItem = upsertProteinLibrary(protein);
+            } catch {
+                // Non-fatal
+            }
+
+            res.set('Cache-Control', 'no-store');
+            return res.json({ protein, libraryItem });
+        } catch (err) {
+            return res.status(400).json({
+                error: err?.message || 'Unable to import protein from external database',
+            });
+        }
     });
 
     app.get('/api/library/proteins/:id', (req, res) => {

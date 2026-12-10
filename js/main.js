@@ -86,7 +86,14 @@ const refreshLibraryBtn = document.getElementById('refreshLibraryBtn');
 const libraryFolderButtons = document.querySelectorAll('.library-folder-btn');
 const libraryMolCount = document.getElementById('libraryMolCount');
 const libraryProtCount = document.getElementById('libraryProtCount');
+const libraryLocalSearchWrap = document.getElementById('libraryLocalSearchWrap');
 const librarySearchInput = document.getElementById('librarySearchInput');
+const libraryOnlineBar = document.getElementById('libraryOnlineBar');
+const libraryOnlineForm = document.getElementById('libraryOnlineForm');
+const libraryProviderSelect = document.getElementById('libraryProviderSelect');
+const libraryOnlineInput = document.getElementById('libraryOnlineInput');
+const libraryOnlineSearchBtn = document.getElementById('libraryOnlineSearchBtn');
+const libraryQuickChips = document.querySelectorAll('.library-quick-chip');
 const libraryStatus = document.getElementById('libraryStatus');
 const libraryItemsGrid = document.getElementById('libraryItemsGrid');
 
@@ -154,11 +161,17 @@ let historyItems = [];
 let historyApiAvailable = true;
 let isResolving = false;
 let receptorAbortController = null;
-let libraryActiveFolder = 'molecules'; // 'molecules' | 'proteins'
+let libraryActiveFolder = 'molecules'; // 'molecules' | 'proteins' | 'online'
 let libraryMolecules = [];
 let libraryProteins = [];
 let libraryLoading = false;
 let librarySearchQuery = '';
+let libraryOnlineProvider = 'uniprot'; // 'uniprot' | 'rcsb'
+let libraryOnlineQuery = '';
+let libraryOnlineResults = [];
+let libraryOnlineSearching = false;
+let libraryOnlineHasSearched = false;
+const libraryImportingKeys = new Set();
 
 // Initialize 3D Renderer (supports both small molecules & proteins)
 const renderer = new MoleculeRenderer3D(canvas, labelsOverlay, handleAtomHover, handleResidueHover);
@@ -189,6 +202,7 @@ function applyStaticTranslations() {
     iupacInput.placeholder = t('searchPlaceholder');
     fastaTextarea.placeholder = t('importTextareaPlaceholder');
     if (librarySearchInput) librarySearchInput.placeholder = t('librarySearchPlaceholder');
+    if (libraryOnlineInput) libraryOnlineInput.placeholder = t('libraryOnlinePlaceholder');
     if (refreshLibraryBtn) refreshLibraryBtn.title = t('libraryRefreshTitle');
     if (!isResolving) {
         searchSubmitBtn.innerHTML = `<span>${t('generateBtn')}</span>`;
@@ -1945,17 +1959,18 @@ function closeExportMenu() {
 
 // --- Database Library Modal (Molecules & Proteins Folders) ---
 
-function setLibraryStatus(message, { isError = false } = {}) {
+function setLibraryStatus(message, { isError = false, isSuccess = false } = {}) {
     if (!libraryStatus) return;
     if (!message) {
         libraryStatus.style.display = 'none';
         libraryStatus.textContent = '';
-        libraryStatus.classList.remove('error');
+        libraryStatus.classList.remove('error', 'success');
         return;
     }
     libraryStatus.style.display = 'block';
     libraryStatus.textContent = message;
     libraryStatus.classList.toggle('error', isError);
+    libraryStatus.classList.toggle('success', isSuccess && !isError);
 }
 
 function closeLibraryModal() {
@@ -2040,11 +2055,130 @@ async function deleteMoleculeFromLibrary(id) {
     renderLibraryModal();
 }
 
+function getOnlineItemKey(item) {
+    return `${item.provider}:${item.pdbId || ''}:${item.uniprotId || ''}`;
+}
+
+function isOnlineItemInLibrary(item) {
+    return libraryProteins.some((p) => {
+        if (item.provider === 'rcsb' && item.pdbId && p.pdbId) {
+            return p.pdbId.toUpperCase() === item.pdbId.toUpperCase();
+        }
+        if (item.uniprotId && p.uniprotId) {
+            return p.uniprotId.toUpperCase() === item.uniprotId.toUpperCase();
+        }
+        return false;
+    });
+}
+
+async function runOnlineProteinSearch(rawQuery, providerOverride = null) {
+    const q = String(rawQuery || '').trim();
+    if (!q || libraryOnlineSearching) return;
+
+    if (providerOverride) {
+        libraryOnlineProvider = providerOverride === 'rcsb' ? 'rcsb' : 'uniprot';
+        if (libraryProviderSelect) libraryProviderSelect.value = libraryOnlineProvider;
+    } else if (libraryProviderSelect) {
+        libraryOnlineProvider = libraryProviderSelect.value === 'rcsb' ? 'rcsb' : 'uniprot';
+    }
+
+    libraryOnlineQuery = q;
+    if (libraryOnlineInput) libraryOnlineInput.value = q;
+    libraryOnlineSearching = true;
+    libraryOnlineHasSearched = true;
+    if (libraryOnlineSearchBtn) libraryOnlineSearchBtn.disabled = true;
+
+    const providerLabel = libraryOnlineProvider === 'rcsb' ? 'RCSB PDB' : 'UniProt';
+    setLibraryStatus(t('libraryOnlineSearching', { provider: providerLabel }));
+    renderLibraryModal();
+
+    try {
+        const params = new URLSearchParams({
+            q,
+            provider: libraryOnlineProvider,
+            humanOnly: '1',
+            limit: '15',
+        });
+        const res = await fetch(`/api/library/proteins/search?${params.toString()}`, { cache: 'no-store' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        libraryOnlineResults = Array.isArray(data.results) ? data.results : [];
+        setLibraryStatus(null);
+    } catch (err) {
+        libraryOnlineResults = [];
+        setLibraryStatus(err.message || t('libraryLoadError'), { isError: true });
+    } finally {
+        libraryOnlineSearching = false;
+        if (libraryOnlineSearchBtn) libraryOnlineSearchBtn.disabled = false;
+        renderLibraryModal();
+    }
+}
+
+async function importOnlineProteinToLibrary(item, { openOnCanvas = false } = {}) {
+    const key = getOnlineItemKey(item);
+    if (libraryImportingKeys.has(key)) return;
+    libraryImportingKeys.add(key);
+    setLibraryStatus(t('libraryLoadingItem'));
+    renderLibraryModal();
+
+    try {
+        const res = await fetch('/api/library/proteins/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                provider: item.provider,
+                uniprotId: item.uniprotId || null,
+                pdbId: item.provider === 'rcsb' ? item.pdbId : null,
+                name: item.name || null,
+                organism: item.organism || null,
+                gene: item.gene || null,
+            }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        if (data.libraryItem) {
+            libraryProteins = [
+                data.libraryItem,
+                ...libraryProteins.filter((p) => p.id !== data.libraryItem.id && p.seqHash !== data.libraryItem.seqHash),
+            ];
+        } else {
+            await fetchLibraryData();
+        }
+
+        if (openOnCanvas && data.protein) {
+            setLibraryStatus(null);
+            closeLibraryModal();
+            const rawFasta = data.protein.sequence
+                ? `${data.protein.header?.startsWith('>') ? data.protein.header : `>${data.protein.header || data.protein.name || 'Protein'}`}\n${data.protein.sequence}`
+                : null;
+            applyImportedProtein(data.protein, rawFasta);
+            return;
+        }
+
+        setLibraryStatus(t('libraryImportSuccess', { name: data.protein?.name || item.name || item.pdbId || item.uniprotId }), { isSuccess: true });
+    } catch (err) {
+        setLibraryStatus(err.message || t('libraryLoadError'), { isError: true });
+    } finally {
+        libraryImportingKeys.delete(key);
+        renderLibraryModal();
+    }
+}
+
 function renderLibraryModal() {
     if (!libraryItemsGrid) return;
 
     if (libraryMolCount) libraryMolCount.textContent = String(libraryMolecules.length);
     if (libraryProtCount) libraryProtCount.textContent = String(libraryProteins.length);
+
+    const isOnline = libraryActiveFolder === 'online';
+    if (libraryLocalSearchWrap) libraryLocalSearchWrap.style.display = isOnline ? 'none' : 'flex';
+    if (libraryOnlineBar) libraryOnlineBar.style.display = isOnline ? 'flex' : 'none';
+    libraryItemsGrid.classList.toggle('online-list', isOnline);
 
     libraryFolderButtons.forEach((btn) => {
         const isActive = btn.dataset.folder === libraryActiveFolder;
@@ -2053,6 +2187,83 @@ function renderLibraryModal() {
     });
 
     libraryItemsGrid.innerHTML = '';
+
+    if (isOnline) {
+        if (libraryOnlineResults.length === 0) {
+            if (!libraryOnlineSearching) {
+                const empty = document.createElement('div');
+                empty.className = 'library-empty';
+                const providerLabel = libraryOnlineProvider === 'rcsb' ? 'RCSB PDB' : 'UniProt';
+                empty.textContent = libraryOnlineHasSearched
+                    ? t('libraryOnlineNoResults', { provider: providerLabel, query: libraryOnlineQuery })
+                    : t('libraryOnlineEmptyPrompt');
+                libraryItemsGrid.appendChild(empty);
+            }
+            return;
+        }
+
+        for (const item of libraryOnlineResults) {
+            const key = getOnlineItemKey(item);
+            const busy = libraryImportingKeys.has(key);
+            const alreadySaved = isOnlineItemInLibrary(item);
+
+            const card = document.createElement('div');
+            card.className = 'library-online-card';
+
+            const idLabel = item.provider === 'rcsb' ? item.pdbId : item.uniprotId;
+            const metaParts = [];
+            if (item.organism) metaParts.push(item.organism);
+            if (item.length) metaParts.push(`${item.length} aa`);
+            if (item.resolution) metaParts.push(`${item.resolution} Å`);
+            if (item.method) metaParts.push(item.method);
+            if (item.provider === 'uniprot' && item.pdbIds?.length) {
+                metaParts.push(`PDB: ${item.pdbIds.slice(0, 3).join(', ')}`);
+            }
+
+            const info = document.createElement('div');
+            info.className = 'library-online-info';
+            info.innerHTML = `
+                <div class="library-online-head">
+                    <span class="library-online-title">${escapeHtml(item.name || idLabel || 'Protein')}</span>
+                    ${idLabel ? `<span class="library-card-badge protein">${escapeHtml(idLabel)}</span>` : ''}
+                    ${item.gene ? `<span class="library-card-badge">${escapeHtml(item.gene)}</span>` : ''}
+                    ${alreadySaved ? `<span class="library-card-badge docked">${escapeHtml(t('libraryInLibraryBadge'))}</span>` : ''}
+                </div>
+                <div class="library-card-meta">${escapeHtml(metaParts.join(' · ') || item.provider.toUpperCase())}</div>
+            `;
+
+            const actions = document.createElement('div');
+            actions.className = 'library-online-actions';
+
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button';
+            saveBtn.className = 'library-online-btn';
+            saveBtn.disabled = busy;
+            saveBtn.textContent = busy
+                ? t('librarySavingBtn')
+                : (alreadySaved ? `✓ ${t('librarySavedBadge')}` : t('librarySaveBtn'));
+            saveBtn.addEventListener('click', () => {
+                importOnlineProteinToLibrary(item, { openOnCanvas: false });
+            });
+
+            const openBtn = document.createElement('button');
+            openBtn.type = 'button';
+            openBtn.className = 'library-online-btn primary';
+            openBtn.disabled = busy;
+            openBtn.textContent = busy ? t('libraryImportingBtn') : t('libraryOpenBtn');
+            openBtn.addEventListener('click', () => {
+                importOnlineProteinToLibrary(item, { openOnCanvas: true });
+            });
+
+            actions.appendChild(saveBtn);
+            actions.appendChild(openBtn);
+            card.appendChild(info);
+            card.appendChild(actions);
+            libraryItemsGrid.appendChild(card);
+        }
+        return;
+    }
+
     const q = librarySearchQuery.trim().toLowerCase();
 
     if (libraryActiveFolder === 'molecules') {
@@ -2600,20 +2811,44 @@ openLibraryBtn?.addEventListener('click', () => {
 });
 closeLibraryModalBtn?.addEventListener('click', closeLibraryModal);
 refreshLibraryBtn?.addEventListener('click', () => {
-    fetchLibraryData();
+    if (libraryActiveFolder === 'online' && libraryOnlineQuery) {
+        runOnlineProteinSearch(libraryOnlineQuery);
+    } else {
+        fetchLibraryData();
+    }
 });
 libraryModalBackdrop?.addEventListener('click', (e) => {
     if (e.target === libraryModalBackdrop) closeLibraryModal();
 });
 libraryFolderButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
-        libraryActiveFolder = btn.dataset.folder === 'proteins' ? 'proteins' : 'molecules';
+        const f = btn.dataset.folder;
+        libraryActiveFolder = (f === 'proteins' || f === 'online') ? f : 'molecules';
+        setLibraryStatus(null);
         renderLibraryModal();
+        if (libraryActiveFolder === 'online') {
+            libraryOnlineInput?.focus();
+        }
     });
 });
 librarySearchInput?.addEventListener('input', () => {
     librarySearchQuery = librarySearchInput.value || '';
     renderLibraryModal();
+});
+libraryOnlineForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    runOnlineProteinSearch(libraryOnlineInput?.value || '');
+});
+libraryProviderSelect?.addEventListener('change', () => {
+    libraryOnlineProvider = libraryProviderSelect.value === 'rcsb' ? 'rcsb' : 'uniprot';
+    if (libraryOnlineQuery) {
+        runOnlineProteinSearch(libraryOnlineQuery);
+    }
+});
+libraryQuickChips.forEach((chip) => {
+    chip.addEventListener('click', () => {
+        runOnlineProteinSearch(chip.dataset.query || '', chip.dataset.provider || 'uniprot');
+    });
 });
 
 // Unified Import Modal interactions
