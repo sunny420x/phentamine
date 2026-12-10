@@ -307,6 +307,9 @@ export const TRANSLATIONS = {
         drawTextPlaceholder: 'e.g. NaBH4, MeOH (Shift+Enter for new line)',
         drawArrowAbovePlaceholder: 'e.g. 1. LiAlH4, THF',
         drawArrowBelowPlaceholder: 'e.g. 2. H3O+, 0 °C · 85%',
+        drawSmilesInputPlaceholder: 'Enter SMILES (e.g. c1ccccc1O)...',
+        drawLoadSmilesBtn: 'Draw',
+        drawInvalidSmiles: 'Invalid SMILES syntax.',
     },
 
     th: {
@@ -608,6 +611,9 @@ export const TRANSLATIONS = {
         drawTextPlaceholder: 'เช่น NaBH4, MeOH (กด Shift+Enter ขึ้นบรรทัดใหม่)',
         drawArrowAbovePlaceholder: 'เช่น 1. LiAlH4, THF',
         drawArrowBelowPlaceholder: 'เช่น 2. H3O+, 0 °C · 85%',
+        drawSmilesInputPlaceholder: 'ใส่ SMILES เพื่อวาดทันที (เช่น c1ccccc1O)...',
+        drawLoadSmilesBtn: 'วาด',
+        drawInvalidSmiles: 'รูปแบบ SMILES ไม่ถูกต้อง',
     },
 };
 

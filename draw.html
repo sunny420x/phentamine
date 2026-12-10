@@ -48,6 +48,20 @@
                     </svg>
                     <span data-i18n="drawSchemeModeBtn">Synthetic Scheme</span>
                 </button>
+
+                <form id="smilesQuickForm" class="draw-smiles-quick glass-panel" autocomplete="off">
+                    <span class="smiles-badge">SMILES</span>
+                    <input
+                        id="drawSmilesInput"
+                        class="draw-smiles-quick-input"
+                        type="text"
+                        spellcheck="false"
+                        autocomplete="off"
+                        placeholder="Enter SMILES (e.g. c1ccccc1O)..."
+                        aria-label="Enter SMILES to draw"
+                    />
+                    <button id="drawSmilesApplyBtn" class="draw-smiles-quick-btn" type="submit" data-i18n="drawLoadSmilesBtn">Draw</button>
+                </form>
             </div>
 
             <div class="draw-top-center glass-panel">

@@ -61,6 +61,8 @@ const ctx = canvas.getContext('2d');
 const drawWorkspace = document.getElementById('drawWorkspace');
 const brandSubtitleEl = document.querySelector('.brand-text span');
 const schemeModeBtn = document.getElementById('schemeModeBtn');
+const smilesQuickForm = document.getElementById('smilesQuickForm');
+const drawSmilesInput = document.getElementById('drawSmilesInput');
 const schemeToolsSection = document.getElementById('schemeToolsSection');
 const schemeTipBar = document.getElementById('schemeTipBar');
 const exportPngBtn = document.getElementById('exportPngBtn');
@@ -132,6 +134,8 @@ let iupacManualEdited = false;
 let lastResolvedIupac = '';
 let iupacDebounceTimer = null;
 let iupacAbortController = null;
+let smilesQuickDebounceTimer = null;
+let smilesSessionPushedUndo = false;
 
 // --- Undo / Redo Snapshot Helpers ---
 
@@ -2270,6 +2274,7 @@ function setSchemeMode(enabled) {
         schemeModeBtn.classList.toggle('active', isSchemeMode);
         schemeModeBtn.setAttribute('aria-pressed', isSchemeMode ? 'true' : 'false');
     }
+    if (smilesQuickForm) smilesQuickForm.style.display = isSchemeMode ? 'none' : 'flex';
     if (schemeToolsSection) schemeToolsSection.style.display = isSchemeMode ? 'flex' : 'none';
     if (schemeTipBar) schemeTipBar.style.display = isSchemeMode ? 'block' : 'none';
     if (exportPngBtn) exportPngBtn.style.display = isSchemeMode ? 'inline-flex' : 'none';
@@ -2292,6 +2297,76 @@ function setSchemeMode(enabled) {
 
 schemeModeBtn?.addEventListener('click', () => {
     setSchemeMode(!isSchemeMode);
+});
+
+function loadSmilesIntoCanvas(rawSmiles, { showErrorOnInvalid = false, recordUndo = true } = {}) {
+    const cleaned = String(rawSmiles || '').trim();
+    if (!cleaned) {
+        smilesQuickForm?.classList.remove('is-invalid');
+        return false;
+    }
+    try {
+        const loaded = smilesTo2DGraph(cleaned, {
+            cx: (canvas.clientWidth || 800) / 2,
+            cy: (canvas.clientHeight || 600) / 2,
+            bondLength: BOND_LEN,
+        });
+        if (!loaded || loaded.atoms.length === 0) {
+            throw new Error(t('drawInvalidSmiles'));
+        }
+        if (recordUndo && !smilesSessionPushedUndo) {
+            pushUndo();
+            smilesSessionPushedUndo = true;
+        }
+        atoms = loaded.atoms;
+        bonds = loaded.bonds;
+        nextAtomId = atoms.length + 1;
+        iupacManualEdited = false;
+        lastResolvedIupac = '';
+        smilesQuickForm?.classList.remove('is-invalid');
+        onGraphChanged();
+        centerGraphOnCanvas();
+        return true;
+    } catch (err) {
+        smilesQuickForm?.classList.add('is-invalid');
+        if (showErrorOnInvalid) {
+            setSaveNotice(err?.message || t('drawInvalidSmiles'), 'error');
+        }
+        return false;
+    }
+}
+
+drawSmilesInput?.addEventListener('focus', () => {
+    smilesSessionPushedUndo = false;
+});
+
+drawSmilesInput?.addEventListener('blur', () => {
+    smilesSessionPushedUndo = false;
+});
+
+drawSmilesInput?.addEventListener('input', () => {
+    if (smilesQuickDebounceTimer) {
+        clearTimeout(smilesQuickDebounceTimer);
+        smilesQuickDebounceTimer = null;
+    }
+    const val = drawSmilesInput.value.trim();
+    if (!val) {
+        smilesQuickForm?.classList.remove('is-invalid');
+        return;
+    }
+    smilesQuickDebounceTimer = setTimeout(() => {
+        loadSmilesIntoCanvas(val, { showErrorOnInvalid: false, recordUndo: true });
+    }, 260);
+});
+
+smilesQuickForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (smilesQuickDebounceTimer) {
+        clearTimeout(smilesQuickDebounceTimer);
+        smilesQuickDebounceTimer = null;
+    }
+    smilesSessionPushedUndo = false;
+    loadSmilesIntoCanvas(drawSmilesInput?.value || '', { showErrorOnInvalid: true, recordUndo: true });
 });
 
 exportPngBtn?.addEventListener('click', exportSchemePng);
@@ -2437,6 +2512,7 @@ function applyTranslations() {
         brandSubtitleEl.textContent = t(isSchemeMode ? 'drawSchemeSubtitle' : 'drawSubtitle');
     }
     if (iupacInput) iupacInput.placeholder = t('drawIupacPlaceholder');
+    if (drawSmilesInput) drawSmilesInput.placeholder = t('drawSmilesInputPlaceholder');
     if (schemeTextInput) schemeTextInput.placeholder = t('drawTextPlaceholder');
     if (schemeArrowAboveInput) schemeArrowAboveInput.placeholder = t('drawArrowAbovePlaceholder');
     if (schemeArrowBelowInput) schemeArrowBelowInput.placeholder = t('drawArrowBelowPlaceholder');
@@ -2502,6 +2578,9 @@ function boot() {
                 atoms = loaded.atoms;
                 bonds = loaded.bonds;
                 nextAtomId = atoms.length + 1;
+                if (drawSmilesInput) {
+                    drawSmilesInput.value = initSmiles;
+                }
                 if (initName && iupacInput) {
                     iupacInput.value = initName;
                     lastResolvedIupac = initName;
