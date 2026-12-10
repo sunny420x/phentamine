@@ -30,13 +30,21 @@ const molTitle = document.getElementById('molTitle');
 const molCategory = document.getElementById('molCategory');
 const molFormula = document.getElementById('molFormula');
 const molSmilesDisplay = document.getElementById('molSmilesDisplay');
+const statLabel1 = document.getElementById('statLabel1');
+const statUnit1 = document.getElementById('statUnit1');
+const statLabel2 = document.getElementById('statLabel2');
+const statLabel3 = document.getElementById('statLabel3');
+const statLabel4 = document.getElementById('statLabel4');
 const statWeight = document.getElementById('statWeight');
 const statAtoms = document.getElementById('statAtoms');
 const statBonds = document.getElementById('statBonds');
 const statRings = document.getElementById('statRings');
+const legendTitle = document.getElementById('legendTitle');
 const legendList = document.getElementById('legendList');
 
 const toggleHydrogenBtn = document.getElementById('toggleHydrogenBtn');
+const proteinColorGroup = document.getElementById('proteinColorGroup');
+const colorButtons = document.querySelectorAll('.color-btn');
 const toggleLabelsBtn = document.getElementById('toggleLabelsBtn');
 const toggleRotateBtn = document.getElementById('toggleRotateBtn');
 const resetCameraBtn = document.getElementById('resetCameraBtn');
@@ -48,15 +56,33 @@ const tooltipName = document.getElementById('tooltipName');
 const tooltipSub = document.getElementById('tooltipSub');
 const tooltipMeta = document.getElementById('tooltipMeta');
 
-// Receptor Affinity Panel elements
+// Receptor Affinity / Protein Sequence Panel elements
 const receptorPanel = document.getElementById('receptorPanel');
+const rightPanelTitle = document.getElementById('rightPanelTitle');
+const rightPanelFooter = document.getElementById('rightPanelFooter');
 const receptorMatchBadge = document.getElementById('receptorMatchBadge');
 const refreshReceptorsBtn = document.getElementById('refreshReceptorsBtn');
 const toggleReceptorPanelBtn = document.getElementById('toggleReceptorPanelBtn');
 const receptorSourceText = document.getElementById('receptorSourceText');
 const receptorChemblLink = document.getElementById('receptorChemblLink');
+const proteinRecordBar = document.getElementById('proteinRecordBar');
+const proteinRecordSelect = document.getElementById('proteinRecordSelect');
 const receptorStatus = document.getElementById('receptorStatus');
 const receptorList = document.getElementById('receptorList');
+
+// FASTA Modal elements
+const openFastaBtn = document.getElementById('openFastaBtn');
+const fastaModalBackdrop = document.getElementById('fastaModalBackdrop');
+const closeFastaModalBtn = document.getElementById('closeFastaModalBtn');
+const cancelFastaBtn = document.getElementById('cancelFastaBtn');
+const submitFastaBtn = document.getElementById('submitFastaBtn');
+const fastaDropzone = document.getElementById('fastaDropzone');
+const fastaFileInput = document.getElementById('fastaFileInput');
+const fastaFileName = document.getElementById('fastaFileName');
+const fastaTextarea = document.getElementById('fastaTextarea');
+const fastaSamplesList = document.getElementById('fastaSamplesList');
+const fastaModalError = document.getElementById('fastaModalError');
+const fastaModalErrorText = document.getElementById('fastaModalErrorText');
 
 // Default showcase molecule when history is empty
 const DEFAULT_STARTER = {
@@ -67,17 +93,20 @@ const DEFAULT_STARTER = {
 };
 
 // State
+let currentViewKind = 'molecule'; // 'molecule' | 'protein'
 let showHydrogens = true;
 let showLabels = false;
 let autoRotate = false;
 let activeSmiles = null;
+let activeFastaText = null;
+let activeFastaIndex = 0;
 let historyItems = [];
 let historyApiAvailable = true;
 let isResolving = false;
 let receptorAbortController = null;
 
-// Initialize 3D Renderer
-const renderer = new MoleculeRenderer3D(canvas, labelsOverlay, handleAtomHover);
+// Initialize 3D Renderer (supports both small molecules & proteins)
+const renderer = new MoleculeRenderer3D(canvas, labelsOverlay, handleAtomHover, handleResidueHover);
 
 function showError(message) {
     errorText.textContent = message;
@@ -133,7 +162,89 @@ function handleAtomHover(atom, clientX, clientY) {
     atomTooltip.classList.add('visible');
 }
 
+const AA_GROUP_INFO = {
+    A: 'hydrophobic', I: 'hydrophobic', L: 'hydrophobic', M: 'hydrophobic', F: 'hydrophobic', W: 'hydrophobic', V: 'hydrophobic',
+    N: 'polar', C: 'polar', Q: 'polar', S: 'polar', T: 'polar', Y: 'polar',
+    R: 'positive', H: 'positive', K: 'positive',
+    D: 'negative', E: 'negative',
+    G: 'special', P: 'special',
+};
+
+const AA_GROUP_COLOR = {
+    hydrophobic: '#3b82f6',
+    polar: '#10b981',
+    positive: '#ec4899',
+    negative: '#f97316',
+    special: '#eab308',
+};
+
+function handleResidueHover(res, clientX, clientY) {
+    if (!res) {
+        atomTooltip.classList.remove('visible');
+        return;
+    }
+
+    const group = AA_GROUP_INFO[res.aa] || 'special';
+    const ssMap = { H: 'α-Helix', E: 'β-Sheet', C: 'Coil / Loop' };
+
+    tooltipSymbol.textContent = res.aa;
+    tooltipSymbol.style.backgroundColor = AA_GROUP_COLOR[group] || '#64748b';
+    tooltipSymbol.style.color = '#ffffff';
+
+    tooltipName.textContent = `${res.resName} ${res.resSeq}`;
+    tooltipSub.textContent = `Chain ${res.chainId} · ${ssMap[res.ss] || 'Coil'}`;
+
+    const plddtLine = res.plddt !== null && res.plddt !== undefined
+        ? `<div>pLDDT Confidence: ${res.plddt.toFixed(1)} / 100</div>`
+        : '';
+
+    tooltipMeta.innerHTML = `
+        ${plddtLine}
+        <div>กลุ่มกรดอะมิโน: ${group}</div>
+        <div>พิกัด Cα: (${res.x.toFixed(1)}, ${res.y.toFixed(1)}, ${res.z.toFixed(1)}) Å</div>
+    `;
+
+    const offset = 16;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let left = clientX + offset;
+    let top = clientY + offset;
+    if (left + 220 > vw) left = clientX - 220;
+    if (top + 115 > vh) top = clientY - 115;
+
+    atomTooltip.style.left = `${left}px`;
+    atomTooltip.style.top = `${top}px`;
+    atomTooltip.classList.add('visible');
+}
+
+function setDockModeUI(kind) {
+    currentViewKind = kind;
+    const isProtein = kind === 'protein';
+    toggleHydrogenBtn.style.display = isProtein ? 'none' : 'inline-flex';
+    proteinColorGroup.style.display = isProtein ? 'inline-flex' : 'none';
+    proteinRecordBar.style.display = 'none';
+
+    const modeLabels = isProtein
+        ? { 'ball-and-stick': 'Ribbon', 'space-filling': 'Surface', stick: 'Cα Trace' }
+        : { 'ball-and-stick': 'Ball & Stick', 'space-filling': 'Space-Fill', stick: 'Stick' };
+
+    modeButtons.forEach((btn) => {
+        const key = btn.dataset.mode;
+        if (modeLabels[key]) btn.textContent = modeLabels[key];
+    });
+}
+
 function updateInfoPanel(molecule, info, { iupacName = null, name = null, source = null } = {}) {
+    setDockModeUI('molecule');
+    statLabel1.textContent = 'มวลโมเลกุล';
+    statUnit1.textContent = 'g/mol';
+    statLabel2.textContent = 'จำนวนอะตอม';
+    statLabel3.textContent = 'พันธะเคมี';
+    statLabel4.textContent = 'วงแหวน / ประจุ';
+    legendTitle.textContent = 'องค์ประกอบธาตุ (CPK)';
+
+    rightPanelTitle.textContent = 'Receptor Affinity';
+    rightPanelFooter.innerHTML = '<span>Ki / IC50 ต่ำ = จับแรง</span><span>pChEMBL สูง = จับแรง</span>';
     const knownMeta = SAMPLE_MOLECULES.find((s) => s.smiles === molecule.smiles) || null;
     const displayTitle = iupacName || name || (knownMeta ? `${knownMeta.name} (${knownMeta.nameTh})` : 'โมเลกุล 3 มิติ');
 
@@ -447,6 +558,224 @@ async function loadReceptorAffinity(smiles, { forceRefresh = false } = {}) {
     }
 }
 
+// --- FASTA Protein Import & Display ---
+
+function openFastaModal() {
+    fastaModalError.classList.remove('visible');
+    fastaModalBackdrop.classList.add('open');
+    fastaModalBackdrop.setAttribute('aria-hidden', 'false');
+}
+
+function closeFastaModal() {
+    fastaModalBackdrop.classList.remove('open');
+    fastaModalBackdrop.setAttribute('aria-hidden', 'true');
+}
+
+function showFastaModalError(msg) {
+    fastaModalErrorText.textContent = msg;
+    fastaModalError.classList.add('visible');
+}
+
+async function initFastaSamples() {
+    try {
+        const res = await fetch('/api/fasta/samples');
+        if (!res.ok) return;
+        const data = await res.json();
+        fastaSamplesList.innerHTML = '';
+        for (const s of data.samples || []) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'fasta-sample-chip';
+            btn.textContent = `${s.label} (${s.length} aa)`;
+            btn.addEventListener('click', () => {
+                fastaTextarea.value = s.fasta;
+                fastaFileName.textContent = `เลือกตัวอย่าง: ${s.label}`;
+                fastaModalError.classList.remove('visible');
+            });
+            fastaSamplesList.appendChild(btn);
+        }
+    } catch {
+        // Ignore sample load error
+    }
+}
+
+function updateProteinInfoPanel(protein) {
+    setDockModeUI('protein');
+    const st = protein.stats;
+
+    molTitle.textContent = protein.name || 'Protein Structure';
+    molCategory.textContent = protein.source || 'FASTA';
+    molCategory.style.display = 'inline-block';
+
+    molFormula.textContent = `${st.length} aa`;
+    const metaParts = [];
+    if (protein.uniprotId) metaParts.push(`UniProt: ${protein.uniprotId}`);
+    if (protein.pdbId) metaParts.push(`PDB: ${protein.pdbId}`);
+    if (protein.gene) metaParts.push(`Gene: ${protein.gene}`);
+    if (protein.organism) metaParts.push(protein.organism);
+    molSmilesDisplay.textContent = metaParts.length > 0 ? metaParts.join(' · ') : protein.header;
+
+    statLabel1.textContent = 'มวลโมเลกุล';
+    statWeight.textContent = st.molecularWeightKDa.toFixed(2);
+    statUnit1.textContent = 'kDa';
+
+    statLabel2.textContent = 'จุดไอโซอิเล็กทริก (pI)';
+    statAtoms.textContent = `${st.isoelectricPoint.toFixed(2)}`;
+
+    statLabel3.textContent = 'GRAVY Hydropathy';
+    statBonds.textContent = `${st.gravy >= 0 ? '+' : ''}${st.gravy.toFixed(2)}`;
+
+    statLabel4.textContent = 'ประจุ (pH 7.4)';
+    statRings.textContent = `${st.chargeAt74 >= 0 ? '+' : ''}${st.chargeAt74.toFixed(1)}`;
+
+    legendTitle.textContent = 'กลุ่มกรดอะมิโน';
+    legendList.innerHTML = '';
+    const groups = [
+        { key: 'hydrophobic', label: 'Hydrophobic', color: '#3b82f6' },
+        { key: 'polar', label: 'Polar', color: '#10b981' },
+        { key: 'positive', label: 'Basic (+)', color: '#ec4899' },
+        { key: 'negative', label: 'Acidic (−)', color: '#f97316' },
+        { key: 'special', label: 'Gly/Pro', color: '#eab308' },
+    ];
+    for (const g of groups) {
+        const count = st.groupCounts[g.key] || 0;
+        const chip = document.createElement('div');
+        chip.className = 'legend-chip';
+        chip.innerHTML = `
+            <span class="legend-dot" style="background:${g.color}"></span>
+            <span class="legend-symbol">${g.label}</span>
+            <span class="legend-count">×${count}</span>
+        `;
+        legendList.appendChild(chip);
+    }
+}
+
+function renderProteinRightPanel(protein) {
+    rightPanelTitle.textContent = 'Protein Sequence';
+    const chainsCount = protein.structure?.chains?.length || 1;
+    receptorMatchBadge.textContent = `${protein.structure?.totalResiduesRendered || protein.stats.length} aa`;
+
+    receptorSourceText.textContent = protein.cached
+        ? `${protein.source} · Cache`
+        : protein.source;
+
+    if (protein.externalUrl) {
+        receptorChemblLink.textContent = protein.pdbId || protein.uniprotId || 'เปิดฐานข้อมูล';
+        receptorChemblLink.href = protein.externalUrl;
+        receptorChemblLink.style.display = 'inline';
+    } else {
+        receptorChemblLink.style.display = 'none';
+    }
+
+    // Multi-FASTA selector
+    if (protein.records && protein.records.length > 1) {
+        proteinRecordBar.style.display = 'flex';
+        proteinRecordSelect.innerHTML = '';
+        for (const rec of protein.records) {
+            const opt = document.createElement('option');
+            opt.value = String(rec.index);
+            opt.textContent = `${rec.index + 1}. ${rec.name} (${rec.length} aa)`;
+            if (rec.index === protein.selectedIndex) opt.selected = true;
+            proteinRecordSelect.appendChild(opt);
+        }
+    } else {
+        proteinRecordBar.style.display = 'none';
+    }
+
+    if (protein.isSchematicFallback && protein.notice) {
+        setReceptorStatus(protein.notice);
+    } else {
+        setReceptorStatus(null);
+    }
+
+    receptorList.innerHTML = '';
+
+    // Summary pills
+    const summaryWrap = document.createElement('div');
+    summaryWrap.className = 'protein-seq-summary';
+    const pills = [
+        `Chains: ${chainsCount}`,
+        `Aromatic: ${protein.stats.aromaticityPercent}%`,
+    ];
+    if (protein.structure?.meanPlddt != null) {
+        pills.unshift(`Mean pLDDT: ${protein.structure.meanPlddt}`);
+    }
+    for (const txt of pills) {
+        const pill = document.createElement('span');
+        pill.className = 'protein-meta-pill';
+        pill.textContent = txt;
+        summaryWrap.appendChild(pill);
+    }
+    receptorList.appendChild(summaryWrap);
+
+    // Color-coded FASTA sequence viewer
+    const seqBox = document.createElement('div');
+    seqBox.className = 'protein-seq-box';
+    const frag = document.createDocumentFragment();
+    const seq = protein.sequence || '';
+    for (let i = 0; i < seq.length; i++) {
+        const aa = seq[i];
+        const span = document.createElement('span');
+        span.className = `aa-${AA_GROUP_INFO[aa] || 'special'}`;
+        span.textContent = aa;
+        span.title = `${aa}${i + 1}`;
+        frag.appendChild(span);
+        if ((i + 1) % 10 === 0 && i + 1 < seq.length) {
+            frag.appendChild(document.createTextNode(' '));
+        }
+    }
+    seqBox.appendChild(frag);
+    receptorList.appendChild(seqBox);
+
+    rightPanelFooter.innerHTML = protein.structure?.hasPlddt
+        ? '<span>น้ำเงิน: pLDDT >90</span><span>ส้ม: <50</span>'
+        : '<span>N-term (น้ำเงิน) → C-term (แดง)</span>';
+}
+
+async function loadProteinFASTA(fastaText, { recordIndex = 0, forceRefresh = false } = {}) {
+    fastaModalError.classList.remove('visible');
+    submitFastaBtn.disabled = true;
+    submitFastaBtn.innerHTML = '<span>กำลังดึงโครงสร้าง 3 มิติ...</span>';
+    refreshReceptorsBtn.disabled = true;
+
+    try {
+        const res = await fetch('/api/fasta', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fasta: fastaText, recordIndex, refresh: forceRefresh }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        if (receptorAbortController) {
+            receptorAbortController.abort();
+        }
+
+        activeFastaText = fastaText;
+        activeFastaIndex = data.selectedIndex || 0;
+        activeSmiles = null;
+        renderHistoryPills();
+
+        const chosenScheme = renderer.setProtein(data, true);
+        colorButtons.forEach((b) => b.classList.toggle('active', b.dataset.color === chosenScheme));
+        updateProteinInfoPanel(data);
+        renderProteinRightPanel(data);
+        closeFastaModal();
+    } catch (err) {
+        if (fastaModalBackdrop.classList.contains('open')) {
+            showFastaModalError(err.message || 'ไม่สามารถนำเข้า FASTA ได้');
+        } else {
+            showError(err.message || 'ไม่สามารถโหลดโครงสร้างโปรตีนได้');
+        }
+    } finally {
+        submitFastaBtn.disabled = false;
+        submitFastaBtn.innerHTML = '<span>สร้างโครงสร้าง 3 มิติ</span>';
+        refreshReceptorsBtn.disabled = false;
+    }
+}
+
 function renderHistoryPills() {
     historyContainer.innerHTML = '';
 
@@ -590,7 +919,9 @@ clearHistoryBtn.addEventListener('click', () => {
 });
 
 refreshReceptorsBtn.addEventListener('click', () => {
-    if (activeSmiles) {
+    if (currentViewKind === 'protein' && activeFastaText) {
+        loadProteinFASTA(activeFastaText, { recordIndex: activeFastaIndex, forceRefresh: true });
+    } else if (activeSmiles) {
         loadReceptorAffinity(activeSmiles, { forceRefresh: true });
     }
 });
@@ -598,6 +929,61 @@ refreshReceptorsBtn.addEventListener('click', () => {
 toggleReceptorPanelBtn.addEventListener('click', () => {
     const collapsed = receptorPanel.classList.toggle('collapsed');
     toggleReceptorPanelBtn.textContent = collapsed ? '+' : '−';
+});
+
+proteinRecordSelect.addEventListener('change', () => {
+    if (activeFastaText) {
+        loadProteinFASTA(activeFastaText, { recordIndex: Number(proteinRecordSelect.value) || 0 });
+    }
+});
+
+colorButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+        const scheme = btn.dataset.color;
+        colorButtons.forEach((b) => b.classList.toggle('active', b === btn));
+        renderer.setProteinColorScheme(scheme);
+    });
+});
+
+// FASTA Modal interactions
+openFastaBtn.addEventListener('click', openFastaModal);
+closeFastaModalBtn.addEventListener('click', closeFastaModal);
+cancelFastaBtn.addEventListener('click', closeFastaModal);
+fastaModalBackdrop.addEventListener('click', (e) => {
+    if (e.target === fastaModalBackdrop) closeFastaModal();
+});
+window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && fastaModalBackdrop.classList.contains('open')) {
+        closeFastaModal();
+    }
+});
+
+const readFastaFile = (file) => {
+    if (!file) return;
+    fastaFileName.textContent = `ไฟล์ที่เลือก: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+    const reader = new FileReader();
+    reader.onload = () => {
+        fastaTextarea.value = String(reader.result || '');
+        fastaModalError.classList.remove('visible');
+    };
+    reader.readAsText(file);
+};
+
+fastaDropzone.addEventListener('click', () => fastaFileInput.click());
+fastaFileInput.addEventListener('change', () => readFastaFile(fastaFileInput.files?.[0]));
+fastaDropzone.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    fastaDropzone.classList.add('dragover');
+});
+fastaDropzone.addEventListener('dragleave', () => fastaDropzone.classList.remove('dragover'));
+fastaDropzone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    fastaDropzone.classList.remove('dragover');
+    readFastaFile(e.dataTransfer?.files?.[0]);
+});
+
+submitFastaBtn.addEventListener('click', () => {
+    loadProteinFASTA(fastaTextarea.value, { recordIndex: 0, forceRefresh: false });
 });
 
 toggleHydrogenBtn.addEventListener('click', () => {
@@ -649,6 +1035,7 @@ function hydrateInitialHistory() {
 
 // Boot
 async function boot() {
+    initFastaSamples();
     const hydrated = hydrateInitialHistory();
     if (!hydrated) {
         await fetchHistory();

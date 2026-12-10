@@ -47,6 +47,11 @@
                         <span>สร้างโมเลกุล</span>
                     </button>
                 </form>
+
+                <button id="openFastaBtn" class="fasta-open-btn glass-panel" type="button" title="นำเข้าลำดับโปรตีนจากไฟล์หรือข้อความ FASTA">
+                    <span class="fasta-tag">FASTA</span>
+                    <span>นำเข้าโปรตีน</span>
+                </button>
             </div>
 
             <div id="errorBanner" class="error-banner" role="alert">
@@ -92,39 +97,39 @@
 
             <div class="stats-grid">
                 <div class="stat-box">
-                    <span class="stat-label">มวลโมเลกุล</span>
-                    <span id="statWeight" class="stat-value">—</span><span class="stat-unit">g/mol</span>
+                    <span id="statLabel1" class="stat-label">มวลโมเลกุล</span>
+                    <span id="statWeight" class="stat-value">—</span><span id="statUnit1" class="stat-unit">g/mol</span>
                 </div>
                 <div class="stat-box">
-                    <span class="stat-label">จำนวนอะตอม</span>
+                    <span id="statLabel2" class="stat-label">จำนวนอะตอม</span>
                     <span id="statAtoms" class="stat-value">—</span>
                 </div>
                 <div class="stat-box">
-                    <span class="stat-label">พันธะเคมี</span>
+                    <span id="statLabel3" class="stat-label">พันธะเคมี</span>
                     <span id="statBonds" class="stat-value">—</span>
                 </div>
                 <div class="stat-box">
-                    <span class="stat-label">วงแหวน / ประจุ</span>
+                    <span id="statLabel4" class="stat-label">วงแหวน / ประจุ</span>
                     <span id="statRings" class="stat-value">—</span>
                 </div>
             </div>
 
             <div class="legend-section">
-                <span class="legend-title">องค์ประกอบธาตุ (CPK)</span>
+                <span id="legendTitle" class="legend-title">องค์ประกอบธาตุ (CPK)</span>
                 <div id="legendList" class="legend-list"></div>
             </div>
         </aside>
 
-        <!-- Right Receptor Affinity Panel -->
+        <!-- Right Receptor Affinity / Protein Sequence Panel -->
         <aside id="receptorPanel" class="receptor-panel glass-panel" aria-label="Receptor Affinity Profile">
             <div class="receptor-header">
                 <div class="receptor-title-group">
-                    <span class="receptor-title">Receptor Affinity</span>
+                    <span id="rightPanelTitle" class="receptor-title">Receptor Affinity</span>
                     <span id="receptorMatchBadge" class="receptor-count-badge">0/10</span>
                 </div>
                 <div class="receptor-actions">
-                    <button id="refreshReceptorsBtn" class="icon-btn" type="button" title="อัปเดตข้อมูลจาก ChEMBL ใหม่">↻</button>
-                    <button id="toggleReceptorPanelBtn" class="icon-btn" type="button" title="ย่อ/ขยายแผง Receptor">−</button>
+                    <button id="refreshReceptorsBtn" class="icon-btn" type="button" title="อัปเดตข้อมูลใหม่">↻</button>
+                    <button id="toggleReceptorPanelBtn" class="icon-btn" type="button" title="ย่อ/ขยายแผง">−</button>
                 </div>
             </div>
 
@@ -134,10 +139,15 @@
                     <a id="receptorChemblLink" class="receptor-link" href="#" target="_blank" rel="noopener noreferrer" style="display: none;"></a>
                 </div>
 
+                <div id="proteinRecordBar" class="protein-record-bar" style="display: none;">
+                    <label for="proteinRecordSelect">ลำดับในไฟล์:</label>
+                    <select id="proteinRecordSelect" class="protein-record-select"></select>
+                </div>
+
                 <div id="receptorStatus" class="receptor-status" style="display: none;"></div>
                 <div id="receptorList" class="receptor-list"></div>
 
-                <div class="receptor-footer">
+                <div id="rightPanelFooter" class="receptor-footer">
                     <span>Ki / IC50 ต่ำ = จับแรง</span>
                     <span>pChEMBL สูง = จับแรง</span>
                 </div>
@@ -158,6 +168,12 @@
                 </svg>
                 <span>ไฮโดรเจน (H)</span>
             </button>
+
+            <div id="proteinColorGroup" class="mode-group" role="group" aria-label="โหมดสีโปรตีน" style="display: none;">
+                <button class="color-btn active" data-color="spectrum" type="button">Spectrum</button>
+                <button class="color-btn" data-color="plddt" type="button">pLDDT</button>
+                <button class="color-btn" data-color="secondary" type="button">Secondary</button>
+            </div>
 
             <button id="toggleLabelsBtn" class="dock-btn" type="button" title="แสดงหรือซ่อนป้ายชื่อธาตุบนอะตอม">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -193,7 +209,50 @@
             </button>
         </section>
 
-        <!-- Hover Atom Tooltip -->
+        <!-- FASTA Import Modal -->
+        <div id="fastaModalBackdrop" class="modal-backdrop" aria-hidden="true">
+            <div class="fasta-modal glass-panel" role="dialog" aria-modal="true" aria-labelledby="fastaModalTitle">
+                <div class="modal-header">
+                    <div>
+                        <h2 id="fastaModalTitle">นำเข้าโปรตีนจาก FASTA</h2>
+                        <p class="modal-subtitle">ดึงโครงสร้าง 3 มิติจาก AlphaFold DB / RCSB PDB / ESMFold อัตโนมัติ</p>
+                    </div>
+                    <button id="closeFastaModalBtn" class="icon-btn" type="button" aria-label="ปิดหน้าต่าง">×</button>
+                </div>
+
+                <div id="fastaDropzone" class="fasta-dropzone" tabindex="0">
+                    <input id="fastaFileInput" type="file" accept=".fasta,.fa,.faa,.fna,.txt" hidden />
+                    <span class="dropzone-title">คลิกเพื่อเลือกไฟล์ .fasta / .fa / .faa หรือลากไฟล์มาวางที่นี่</span>
+                    <span id="fastaFileName" class="dropzone-sub">รองรับทั้งไฟล์ลำดับเดี่ยวและหลายลำดับ (Multi-FASTA)</span>
+                </div>
+
+                <div class="fasta-samples-bar">
+                    <span class="fasta-samples-label">ตัวอย่างโปรตีน:</span>
+                    <div id="fastaSamplesList" class="fasta-samples-list"></div>
+                </div>
+
+                <textarea
+                    id="fastaTextarea"
+                    class="fasta-textarea"
+                    rows="7"
+                    spellcheck="false"
+                    placeholder=">sp|P14416|DRD2_HUMAN D(2) dopamine receptor&#10;MDPLNLSWYDDDLERQNWSRPFNGSDGKADRPHYNYYATLLTLLIAVIVFGNVLVCMAVS..."
+                ></textarea>
+
+                <div id="fastaModalError" class="error-banner" role="alert" style="max-width: none;">
+                    <span id="fastaModalErrorText"></span>
+                </div>
+
+                <div class="modal-footer">
+                    <button id="cancelFastaBtn" class="modal-cancel-btn" type="button">ยกเลิก</button>
+                    <button id="submitFastaBtn" class="btn-primary" type="button">
+                        <span>สร้างโครงสร้าง 3 มิติ</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Hover Atom / Residue Tooltip -->
         <div id="atomTooltip" class="atom-tooltip glass-panel" role="status" aria-live="polite">
             <div class="tooltip-head">
                 <div id="tooltipSymbol" class="tooltip-symbol">C</div>

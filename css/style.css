@@ -249,6 +249,40 @@ html, body {
     font-family: var(--font-sans);
 }
 
+/* FASTA Import Button in Top Bar */
+.fasta-open-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border-radius: var(--radius-lg);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.fasta-open-btn:hover {
+    background: var(--glass-bg-hover);
+    border-color: rgba(168, 85, 247, 0.5);
+}
+
+.fasta-tag {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: #c084fc;
+    background: rgba(168, 85, 247, 0.16);
+    border: 1px solid rgba(168, 85, 247, 0.35);
+    padding: 2px 6px;
+    border-radius: 5px;
+}
+
 /* Error Toast */
 .error-banner {
     display: none;
@@ -641,6 +675,29 @@ html, body {
     background: rgba(56, 189, 248, 0.28);
 }
 
+.color-btn {
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+}
+
+.color-btn:hover {
+    color: var(--text-primary);
+}
+
+.color-btn.active {
+    color: #fff;
+    background: rgba(168, 85, 247, 0.35);
+}
+
 /* Hover Atom Tooltip */
 .atom-tooltip {
     position: fixed;
@@ -1012,6 +1069,220 @@ html, body {
     padding-top: 6px;
     border-top: 1px solid rgba(148, 163, 184, 0.12);
     flex-shrink: 0;
+}
+
+/* Protein Sequence Viewer inside Right Panel */
+.protein-record-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+}
+
+.protein-record-select {
+    flex: 1;
+    min-width: 0;
+    background: rgba(15, 23, 42, 0.8);
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-sm);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    padding: 4px 8px;
+    outline: none;
+}
+
+.protein-seq-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-bottom: 4px;
+}
+
+.protein-meta-pill {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    background: rgba(15, 23, 42, 0.6);
+    border: 1px solid rgba(148, 163, 184, 0.14);
+    border-radius: 6px;
+    padding: 2px 7px;
+}
+
+.protein-seq-box {
+    background: rgba(15, 23, 42, 0.58);
+    border: 1px solid rgba(148, 163, 184, 0.12);
+    border-radius: var(--radius-sm);
+    padding: 10px;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.7;
+    letter-spacing: 0.06em;
+    word-break: break-all;
+}
+
+.aa-hydrophobic { color: #93c5fd; }
+.aa-polar       { color: #6ee7b7; }
+.aa-positive    { color: #f472b6; }
+.aa-negative    { color: #fb923c; }
+.aa-special     { color: #fde047; }
+
+/* FASTA Import Modal */
+.modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(4, 7, 15, 0.72);
+    backdrop-filter: blur(6px);
+}
+
+.modal-backdrop.open {
+    display: flex;
+}
+
+.fasta-modal {
+    width: 100%;
+    max-width: 620px;
+    border-radius: var(--radius-lg);
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.modal-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.modal-header h2 {
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.modal-subtitle {
+    font-size: 12px;
+    color: var(--text-secondary);
+    margin-top: 2px;
+}
+
+.fasta-dropzone {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 16px;
+    border-radius: var(--radius-md);
+    border: 1px dashed rgba(148, 163, 184, 0.35);
+    background: rgba(15, 23, 42, 0.55);
+    cursor: pointer;
+    text-align: center;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.fasta-dropzone:hover,
+.fasta-dropzone.dragover {
+    border-color: rgba(168, 85, 247, 0.7);
+    background: rgba(168, 85, 247, 0.1);
+}
+
+.dropzone-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.dropzone-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+}
+
+.fasta-samples-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.fasta-samples-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+
+.fasta-samples-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.fasta-sample-chip {
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--glass-border);
+    background: rgba(30, 41, 59, 0.65);
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: all 0.14s ease;
+}
+
+.fasta-sample-chip:hover {
+    color: var(--text-primary);
+    border-color: rgba(168, 85, 247, 0.55);
+    background: rgba(168, 85, 247, 0.16);
+}
+
+.fasta-textarea {
+    width: 100%;
+    resize: vertical;
+    min-height: 130px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--glass-border);
+    background: rgba(7, 11, 20, 0.72);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+    outline: none;
+}
+
+.fasta-textarea:focus {
+    border-color: rgba(56, 189, 248, 0.6);
+}
+
+.modal-footer {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+}
+
+.modal-cancel-btn {
+    padding: 9px 14px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--glass-border);
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+.modal-cancel-btn:hover {
+    color: var(--text-primary);
+    background: rgba(148, 163, 184, 0.12);
 }
 
 /* Controls Hint */
