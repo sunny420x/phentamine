@@ -60,6 +60,7 @@ const colorButtons = document.querySelectorAll('.color-btn');
 const toggleLabelsBtn = document.getElementById('toggleLabelsBtn');
 const toggleRotateBtn = document.getElementById('toggleRotateBtn');
 const resetCameraBtn = document.getElementById('resetCameraBtn');
+const focusLigandBtn = document.getElementById('focusLigandBtn');
 const modeButtons = document.querySelectorAll('.mode-btn');
 const ligandModeDivider = document.getElementById('ligandModeDivider');
 const ligandModeGroup = document.getElementById('ligandModeGroup');
@@ -205,8 +206,20 @@ let libraryOnlineSearching = false;
 let libraryOnlineHasSearched = false;
 const libraryImportingKeys = new Set();
 
+function syncFocusLigandButton(centered) {
+    if (!focusLigandBtn) return;
+    focusLigandBtn.classList.toggle('active', Boolean(centered));
+    focusLigandBtn.setAttribute('aria-pressed', centered ? 'true' : 'false');
+}
+
 // Initialize 3D Renderer (supports both small molecules & proteins)
-const renderer = new MoleculeRenderer3D(canvas, labelsOverlay, handleAtomHover, handleResidueHover);
+const renderer = new MoleculeRenderer3D(
+    canvas,
+    labelsOverlay,
+    handleAtomHover,
+    handleResidueHover,
+    syncFocusLigandButton
+);
 
 function showError(message) {
     errorText.textContent = message;
@@ -236,6 +249,7 @@ function applyStaticTranslations() {
     if (librarySearchInput) librarySearchInput.placeholder = t('librarySearchPlaceholder');
     if (libraryOnlineInput) libraryOnlineInput.placeholder = t('libraryOnlinePlaceholder');
     if (refreshLibraryBtn) refreshLibraryBtn.title = t('libraryRefreshTitle');
+    if (focusLigandBtn) focusLigandBtn.title = t('centerLigandTitle');
     if (!isResolving) {
         searchSubmitBtn.innerHTML = `<span>${t('generateBtn')}</span>`;
     }
@@ -370,6 +384,10 @@ function updateLigandControlVisibility() {
     const show = currentViewKind === 'protein' && Boolean(activeDockResult && activeDockResult.poses?.length > 0);
     if (ligandModeDivider) ligandModeDivider.style.display = show ? 'inline-block' : 'none';
     if (ligandModeGroup) ligandModeGroup.style.display = show ? 'inline-flex' : 'none';
+    if (focusLigandBtn) {
+        focusLigandBtn.style.display = show ? 'inline-flex' : 'none';
+        syncFocusLigandButton(show ? renderer.isLigandCentered : false);
+    }
 }
 
 function setDockModeUI(kind) {
@@ -3495,6 +3513,10 @@ toggleRotateBtn.addEventListener('click', () => {
 
 resetCameraBtn.addEventListener('click', () => {
     renderer.resetCamera();
+});
+
+focusLigandBtn?.addEventListener('click', () => {
+    renderer.toggleLigandCenter(true);
 });
 
 modeButtons.forEach((btn) => {

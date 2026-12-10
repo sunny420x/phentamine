@@ -16,11 +16,13 @@ import { getElementData, formatCharge } from './chemistry.js';
 const UP_VEC = new THREE.Vector3(0, 1, 0);
 
 export class MoleculeRenderer3D {
-    constructor(canvas, labelsContainer, onHoverAtom = null, onHoverResidue = null) {
+    constructor(canvas, labelsContainer, onHoverAtom = null, onHoverResidue = null, onLigandCenterChange = null) {
         this.canvas = canvas;
         this.labelsContainer = labelsContainer;
         this.onHoverAtom = onHoverAtom;
         this.onHoverResidue = onHoverResidue;
+        this.onLigandCenterChange = onLigandCenterChange;
+        this.isLigandCentered = false;
 
         this.renderKind = 'molecule'; // 'molecule' | 'protein'
         this.molecule = null;
@@ -115,6 +117,16 @@ export class MoleculeRenderer3D {
         // Cancel smooth camera lerp if user starts dragging
         this.controls.addEventListener('start', () => {
             this.cameraTransition = null;
+        });
+
+        // Release ligand-center toggle if user pans the orbit target away from the ligand
+        this.controls.addEventListener('change', () => {
+            if (this.isLigandCentered && !this.cameraTransition) {
+                const ligCenter = this.getDockedLigandCenter();
+                if (ligCenter && this.controls.target.distanceToSquared(ligCenter) > 1.44) {
+                    this._setLigandCentered(false);
+                }
+            }
         });
 
         // Root group for molecule/protein meshes
@@ -403,7 +415,26 @@ export class MoleculeRenderer3D {
 
     // --- 3D Molecular Docking Complex Visualization ---
 
-    clearDockedPose() {
+    _setLigandCentered(enabled) {
+        const next = Boolean(enabled && this.activeDockedPose?.ligand?.atoms?.length);
+        if (this.isLigandCentered === next) return;
+        this.isLigandCentered = next;
+        this.onLigandCenterChange?.(next);
+    }
+
+    getDockedLigandCenter() {
+        const atoms = this.activeDockedPose?.ligand?.atoms;
+        if (!atoms || atoms.length === 0) return null;
+        const box = new THREE.Box3();
+        for (const a of atoms) {
+            box.expandByPoint(new THREE.Vector3(a.position.x, a.position.y, a.position.z));
+        }
+        const center = new THREE.Vector3();
+        box.getCenter(center);
+        return center;
+    }
+
+    clearDockedPose({ silentCenter = false } = {}) {
         while (this.dockingGroup.children.length > 0) {
             this.dockingGroup.remove(this.dockingGroup.children[0]);
         }
@@ -416,6 +447,9 @@ export class MoleculeRenderer3D {
         }
         this.dockingLabelEntries = [];
         this.activeDockedPose = null;
+        if (!silentCenter) {
+            this._setLigandCentered(false);
+        }
     }
 
     /**
@@ -424,8 +458,12 @@ export class MoleculeRenderer3D {
      * and pocket residue anchor markers + labels.
      */
     setDockedPose(pose, { focusPocket = true } = {}) {
-        this.clearDockedPose();
-        if (!pose || !pose.ligand) return;
+        const wasCentered = this.isLigandCentered;
+        this.clearDockedPose({ silentCenter: true });
+        if (!pose || !pose.ligand) {
+            this._setLigandCentered(false);
+            return;
+        }
 
         this.activeDockedPose = pose;
         const { atoms, bonds } = pose.ligand;
@@ -565,11 +603,53 @@ export class MoleculeRenderer3D {
 
         if (focusPocket) {
             this.focusDockedPocket(true);
+        } else if (wasCentered) {
+            this.recenterOnLigandPreserveView(true);
+        } else {
+            this._setLigandCentered(false);
         }
     }
 
+    recenterOnLigandPreserveView(animate = true) {
+        const center = this.getDockedLigandCenter();
+        if (!center) return;
+
+        const currentTarget = this.cameraTransition ? this.cameraTransition.endTarget : this.controls.target;
+        const currentPos = this.cameraTransition ? this.cameraTransition.endPos : this.camera.position;
+        const offset = new THREE.Vector3().subVectors(currentPos, currentTarget);
+        const targetPos = center.clone().add(offset);
+
+        this._setLigandCentered(true);
+
+        if (animate) {
+            this.cameraTransition = {
+                startPos: this.camera.position.clone(),
+                endPos: targetPos,
+                startTarget: this.controls.target.clone(),
+                endTarget: center,
+                progress: 0,
+            };
+        } else {
+            this.cameraTransition = null;
+            this.camera.position.copy(targetPos);
+            this.controls.target.copy(center);
+            this.controls.update();
+        }
+    }
+
+    toggleLigandCenter(animate = true) {
+        if (!this.activeDockedPose?.ligand?.atoms?.length) return false;
+        if (this.isLigandCentered) {
+            this.frameProtein(animate);
+            return false;
+        }
+        this.focusDockedPocket(animate);
+        return true;
+    }
+
     focusDockedPocket(animate = true) {
-        if (!this.activeDockedPose?.ligand?.atoms?.length) return;
+        const center = this.getDockedLigandCenter();
+        if (!center) return;
 
         const box = new THREE.Box3();
         for (const a of this.activeDockedPose.ligand.atoms) {
@@ -579,8 +659,6 @@ export class MoleculeRenderer3D {
             box.expandByPoint(new THREE.Vector3(inter.to.x, inter.to.y, inter.to.z));
         }
 
-        const center = new THREE.Vector3();
-        box.getCenter(center);
         const sphere = new THREE.Sphere();
         box.getBoundingSphere(sphere);
 
@@ -643,6 +721,7 @@ export class MoleculeRenderer3D {
         }
 
         const targetPos = center.clone().addScaledVector(bestDir, dist);
+        this._setLigandCentered(true);
 
         if (animate) {
             this.cameraTransition = {
@@ -1097,6 +1176,7 @@ export class MoleculeRenderer3D {
 
         this.defaultCameraPos.copy(targetPos);
         this.defaultTarget.copy(center);
+        this._setLigandCentered(false);
 
         if (animate) {
             this.cameraTransition = {
@@ -1160,6 +1240,7 @@ export class MoleculeRenderer3D {
 
         this.defaultCameraPos.copy(targetPos);
         this.defaultTarget.copy(center);
+        this._setLigandCentered(false);
 
         if (animate) {
             this.cameraTransition = {
