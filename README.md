@@ -84,5 +84,4 @@ npm run dev
 - **Flexible Ligand / Side-Chain Docking & Binding Site Selection:** รองรับการปรับมุมบิด (torsional flexibility) ของลิแกนด์ใน JS Engine และให้ผู้ใช้คลิกเลือกจุดศูนย์กลาง/ขนาด Grid Box ของโพรงจับเองบน 3D canvas
 - **Batch Virtual Screening:** นำเข้าชุดลิแกนด์หลายตัว (CSV / SDF / SMILES list) เพื่อทำ Docking เปรียบเทียบคะแนนและจัดอันดับ Hit Compounds บนโปรตีนเป้าหมายเดียวกัน
 - **ADMET & Drug-Likeness Profiling:** คำนวณ Lipinski's Rule of 5, LogP, TPSA, BBB Permeability และ Toxicity alerts ควบคู่กับค่า Receptor Affinity
-- **Export & Sharing:** ส่งออกโครงสร้างเป็น `.sdf`, `.pdb`, ภาพความละเอียดสูง (`.png`) และรายงานผล Docking + AI Summary เป็น PDF/Markdown
 - **2D Ligand Interaction Diagram & Multi-Database Aggregation:** เพิ่มแผนภาพอันตรกิริยาแบบ 2 มิติ (คล้าย LigPlot+) และรวมข้อมูลกลไกการออกฤทธิ์ (Agonist / Antagonist) จาก **IUPHAR Guide to PHARMACOLOGY (GtoPdb)** และ **BindingDB**

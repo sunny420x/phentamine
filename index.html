@@ -48,10 +48,20 @@
                     </button>
                 </form>
 
-                <button id="openFastaBtn" class="fasta-open-btn glass-panel" type="button" title="Import protein sequence from FASTA file or text">
-                    <span class="fasta-tag">FASTA</span>
-                    <span>Import Protein</span>
-                </button>
+                <div class="top-io-group">
+                    <button id="openFastaBtn" class="fasta-open-btn glass-panel" type="button" title="Import FASTA, SDF, MOL, or PDB structure file">
+                        <span class="fasta-tag">IMPORT</span>
+                        <span>FASTA / SDF / PDB</span>
+                    </button>
+
+                    <div class="export-wrap">
+                        <button id="exportMenuBtn" class="fasta-open-btn glass-panel" type="button" title="Export current 3D structure as SDF, PDB, or FASTA" aria-haspopup="menu" aria-expanded="false">
+                            <span class="export-tag">EXPORT</span>
+                            <span>▾</span>
+                        </button>
+                        <div id="exportMenu" class="export-menu glass-panel" role="menu" aria-hidden="true"></div>
+                    </div>
+                </div>
             </div>
 
             <div id="errorBanner" class="error-banner" role="alert">
@@ -215,21 +225,21 @@
             </button>
         </section>
 
-        <!-- FASTA Import Modal -->
+        <!-- Unified Import Structure Modal (FASTA / SDF / MOL / PDB) -->
         <div id="fastaModalBackdrop" class="modal-backdrop" aria-hidden="true">
             <div class="fasta-modal glass-panel" role="dialog" aria-modal="true" aria-labelledby="fastaModalTitle">
                 <div class="modal-header">
                     <div>
-                        <h2 id="fastaModalTitle">Import Protein from FASTA</h2>
-                        <p class="modal-subtitle">Automatically fetches 3D structure from AlphaFold DB, RCSB PDB, or ESMFold</p>
+                        <h2 id="fastaModalTitle">Import Structure (FASTA / SDF / PDB)</h2>
+                        <p class="modal-subtitle">Load exported .sdf, .mol, .pdb (including docked complexes), or FASTA protein sequences</p>
                     </div>
                     <button id="closeFastaModalBtn" class="icon-btn" type="button" aria-label="Close dialog">×</button>
                 </div>
 
                 <div id="fastaDropzone" class="fasta-dropzone" tabindex="0">
-                    <input id="fastaFileInput" type="file" accept=".fasta,.fa,.faa,.fna,.txt" hidden />
-                    <span class="dropzone-title">Click to choose a .fasta / .fa / .faa file or drag &amp; drop here</span>
-                    <span id="fastaFileName" class="dropzone-sub">Supports both single-sequence and Multi-FASTA files</span>
+                    <input id="fastaFileInput" type="file" accept=".fasta,.fa,.faa,.fna,.sdf,.mol,.pdb,.txt" hidden />
+                    <span class="dropzone-title">Click to choose .fasta, .sdf, .mol, or .pdb — or drag &amp; drop here</span>
+                    <span id="fastaFileName" class="dropzone-sub">Automatically detects small molecules, proteins, and docked PDB complexes</span>
                 </div>
 
                 <div class="fasta-samples-bar">
@@ -242,7 +252,7 @@
                     class="fasta-textarea"
                     rows="7"
                     spellcheck="false"
-                    placeholder=">sp|P14416|DRD2_HUMAN D(2) dopamine receptor&#10;MDPLNLSWYDDDLERQNWSRPFNGSDGKADRPHYNYYATLLTLLIAVIVFGNVLVCMAVS..."
+                    placeholder="Paste FASTA sequence, MDL V2000 SDF/MOL block, or PDB coordinates here..."
                 ></textarea>
 
                 <div id="fastaModalError" class="error-banner" role="alert" style="max-width: none;">
@@ -252,7 +262,7 @@
                 <div class="modal-footer">
                     <button id="cancelFastaBtn" class="modal-cancel-btn" type="button">Cancel</button>
                     <button id="submitFastaBtn" class="btn-primary" type="button">
-                        <span>Build 3D Structure</span>
+                        <span>Load 3D Structure</span>
                     </button>
                 </div>
             </div>

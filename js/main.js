@@ -72,8 +72,10 @@ const proteinRecordSelect = document.getElementById('proteinRecordSelect');
 const receptorStatus = document.getElementById('receptorStatus');
 const receptorList = document.getElementById('receptorList');
 
-// FASTA Modal elements
+// Import & Export UI elements
 const openFastaBtn = document.getElementById('openFastaBtn');
+const exportMenuBtn = document.getElementById('exportMenuBtn');
+const exportMenu = document.getElementById('exportMenu');
 const fastaModalBackdrop = document.getElementById('fastaModalBackdrop');
 const closeFastaModalBtn = document.getElementById('closeFastaModalBtn');
 const cancelFastaBtn = document.getElementById('cancelFastaBtn');
@@ -100,9 +102,12 @@ let showHydrogens = true;
 let showLabels = false;
 let autoRotate = false;
 let activeSmiles = null;
+let activeMolecule3D = null;
+let activeMoleculeMeta = null;
 let activeFastaText = null;
 let activeFastaIndex = 0;
 let activeProteinData = null;
+let selectedImportFilename = '';
 let activeProteinTab = 'docking'; // 'docking' | 'summary' | 'sequence'
 let activeDockResult = null;
 let activeDockPoseIdx = 0;
@@ -610,6 +615,7 @@ async function initFastaSamples() {
             btn.textContent = `${s.label} (${s.length} aa)`;
             btn.addEventListener('click', () => {
                 fastaTextarea.value = s.fasta;
+                selectedImportFilename = `${s.id}.fasta`;
                 fastaFileName.textContent = `Selected sample: ${s.label}`;
                 fastaModalError.classList.remove('visible');
             });
@@ -1399,7 +1405,7 @@ async function runGeminiSummary(protein, dockRes, pose) {
 async function loadProteinFASTA(fastaText, { recordIndex = 0, forceRefresh = false } = {}) {
     fastaModalError.classList.remove('visible');
     submitFastaBtn.disabled = true;
-    submitFastaBtn.innerHTML = '<span>Fetching 3D Structure...</span>';
+    submitFastaBtn.innerHTML = '<span>Loading 3D Structure...</span>';
     refreshReceptorsBtn.disabled = true;
 
     try {
@@ -1409,40 +1415,297 @@ async function loadProteinFASTA(fastaText, { recordIndex = 0, forceRefresh = fal
             body: JSON.stringify({ fasta: fastaText, recordIndex, refresh: forceRefresh }),
         });
         const data = await res.json().catch(() => ({}));
-        if (res.status === 404 && !data.error) {
-            throw new Error('Route /api/dock/summary not found — please restart npm start (or run npm run dev) to load the latest Express routes.');
-        }
         if (!res.ok) {
             throw new Error(data.error || `HTTP ${res.status}`);
         }
-
-        if (receptorAbortController) {
-            receptorAbortController.abort();
-        }
-
-        activeFastaText = fastaText;
-        activeFastaIndex = data.selectedIndex || 0;
-        activeDockResult = null;
-        activeDockPoseIdx = 0;
-        activeProteinTab = 'docking';
-        activeSmiles = null;
-        renderHistoryPills();
-
-        const chosenScheme = renderer.setProtein(data, true);
-        colorButtons.forEach((b) => b.classList.toggle('active', b.dataset.color === chosenScheme));
-        updateProteinInfoPanel(data);
-        renderProteinRightPanel(data);
+        applyImportedProtein(data, fastaText);
         closeFastaModal();
     } catch (err) {
         if (fastaModalBackdrop.classList.contains('open')) {
-            showFastaModalError(err.message || 'Unable to import FASTA');
+            showFastaModalError(err.message || 'Unable to import structure');
         } else {
             showError(err.message || 'Unable to load protein structure');
         }
     } finally {
         submitFastaBtn.disabled = false;
-        submitFastaBtn.innerHTML = '<span>Build 3D Structure</span>';
+        submitFastaBtn.innerHTML = '<span>Load 3D Structure</span>';
         refreshReceptorsBtn.disabled = false;
+    }
+}
+
+function applyImportedProtein(data, rawFastaText = null) {
+    if (receptorAbortController) {
+        receptorAbortController.abort();
+    }
+    activeFastaText = rawFastaText;
+    activeFastaIndex = data.selectedIndex || 0;
+    activeMolecule3D = null;
+    activeMoleculeMeta = null;
+    activeSmiles = null;
+    activeAiError = null;
+    aiPromptPreviewText = '';
+    aiPromptPreviewVisible = false;
+    renderHistoryPills();
+
+    const chosenScheme = renderer.setProtein(data, true);
+    colorButtons.forEach((b) => b.classList.toggle('active', b.dataset.color === chosenScheme));
+    updateProteinInfoPanel(data);
+
+    // If an imported .pdb contained a docked ligand complex, restore the full docked complex!
+    if (data.restoredDocking && data.restoredDocking.poses?.length > 0) {
+        activeDockResult = data.restoredDocking;
+        activeDockPoseIdx = 0;
+        activeProteinTab = 'docking';
+        renderer.setDockedPose(data.restoredDocking.poses[0], { focusPocket: true });
+    } else {
+        activeDockResult = null;
+        activeDockPoseIdx = 0;
+        activeProteinTab = 'docking';
+    }
+
+    renderProteinRightPanel(data);
+}
+
+function applyImportedMolecule(data) {
+    const molecule3D = data.molecule;
+    const info = computeMoleculeInfo(molecule3D);
+    const displayName = data.iupacName || data.name || 'Imported Molecule';
+
+    activeSmiles = data.smiles || null;
+    activeMolecule3D = molecule3D;
+    activeMoleculeMeta = {
+        iupacName: displayName,
+        name: data.name || displayName,
+        smiles: data.smiles || '',
+        formula: info.formulaPretty,
+        molecularWeight: Number(info.molecularWeight.toFixed(2)),
+    };
+    activeProteinData = null;
+    activeDockResult = null;
+    iupacInput.value = displayName;
+
+    renderer.setMolecule(molecule3D, true);
+    updateInfoPanel(molecule3D, info, {
+        iupacName: displayName,
+        name: data.name,
+        source: 'Imported File',
+    });
+
+    if (data.smiles) {
+        loadReceptorAffinity(data.smiles, { forceRefresh: false });
+    } else {
+        receptorMatchBadge.textContent = '0/10';
+        receptorChemblLink.style.display = 'none';
+        receptorSourceText.textContent = 'Imported 3D Coordinates';
+        receptorList.innerHTML = '';
+        setReceptorStatus('Imported 3D file has no SMILES tag for ChEMBL lookup.');
+    }
+    renderHistoryPills();
+}
+
+async function importStructureUnified(content, filename = '') {
+    fastaModalError.classList.remove('visible');
+    submitFastaBtn.disabled = true;
+    submitFastaBtn.innerHTML = '<span>Importing...</span>';
+    refreshReceptorsBtn.disabled = true;
+
+    try {
+        const res = await fetch('/api/import/structure', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ content, filename }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        if (data.kind === 'molecule') {
+            applyImportedMolecule(data);
+        } else {
+            const isFasta = /\.(fasta|fa|faa|fna)$/i.test(filename) || content.trim().startsWith('>');
+            applyImportedProtein(data, isFasta ? content : null);
+        }
+        closeFastaModal();
+    } catch (err) {
+        showFastaModalError(err.message || 'Unable to import structure file');
+    } finally {
+        submitFastaBtn.disabled = false;
+        submitFastaBtn.innerHTML = '<span>Load 3D Structure</span>';
+        refreshReceptorsBtn.disabled = false;
+    }
+}
+
+// --- Structure Export (.sdf, .pdb, .fasta) ---
+
+function makeSafeFileSlug(str, fallback = 'phetamine') {
+    const slug = String(str || fallback)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 48);
+    return slug || fallback;
+}
+
+function triggerFileDownload(content, filename, mime = 'text/plain;charset=utf-8') {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function exportFromEndpoint(endpoint, body, filename, mime) {
+    clearError();
+    try {
+        const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.error || `Export failed (HTTP ${res.status})`);
+        }
+        const text = await res.text();
+        triggerFileDownload(text, filename, mime);
+    } catch (err) {
+        showError(err.message || 'Unable to export structure file');
+    }
+}
+
+function closeExportMenu() {
+    exportMenu.classList.remove('open');
+    exportMenu.setAttribute('aria-hidden', 'true');
+    exportMenuBtn.setAttribute('aria-expanded', 'false');
+}
+
+function buildExportMenuItems() {
+    exportMenu.innerHTML = '';
+    const items = [];
+
+    if (currentViewKind === 'molecule' && activeMolecule3D) {
+        const slug = makeSafeFileSlug(activeMoleculeMeta?.name || activeMoleculeMeta?.iupacName, 'molecule');
+        items.push({
+            title: 'Export Molecule (.sdf)',
+            sub: '3D coordinates, bonds & metadata (ChimeraX / Avogadro)',
+            action: () => exportFromEndpoint('/api/export/sdf', {
+                filename: `${slug}.sdf`,
+                records: [{
+                    name: activeMoleculeMeta?.name || 'Molecule',
+                    atoms: activeMolecule3D.atoms,
+                    bonds: activeMolecule3D.bonds,
+                    properties: {
+                        NAME: activeMoleculeMeta?.name || '',
+                        IUPAC_NAME: activeMoleculeMeta?.iupacName || '',
+                        SMILES: activeMoleculeMeta?.smiles || '',
+                        FORMULA: activeMoleculeMeta?.formula || '',
+                        MOLECULAR_WEIGHT: activeMoleculeMeta?.molecularWeight || '',
+                    },
+                }],
+            }, `${slug}.sdf`, 'chemical/x-mdl-sdfile;charset=utf-8'),
+        });
+        items.push({
+            title: 'Export Molecule (.pdb)',
+            sub: 'Standard PDB HETATM + CONECT bonds (PyMOL / Mol*)',
+            action: () => exportFromEndpoint('/api/export/pdb', {
+                kind: 'molecule',
+                filename: `${slug}.pdb`,
+                name: activeMoleculeMeta?.name || 'Molecule',
+                iupacName: activeMoleculeMeta?.iupacName || '',
+                smiles: activeMoleculeMeta?.smiles || '',
+                atoms: activeMolecule3D.atoms,
+                bonds: activeMolecule3D.bonds,
+            }, `${slug}.pdb`, 'chemical/x-pdb;charset=utf-8'),
+        });
+    } else if (currentViewKind === 'protein' && activeProteinData) {
+        const pSlug = makeSafeFileSlug(activeProteinData.pdbId || activeProteinData.uniprotId || activeProteinData.name, 'protein');
+        const hasDock = Boolean(activeDockResult && activeDockResult.poses?.length > 0);
+        const activePose = hasDock ? (activeDockResult.poses[activeDockPoseIdx] || activeDockResult.poses[0]) : null;
+
+        if (hasDock && activePose) {
+            const lSlug = makeSafeFileSlug(activeDockResult.ligandName, 'ligand');
+            items.push({
+                title: 'Export Docked Complex (.pdb)',
+                sub: `Protein + Pose #${activePose.rank} (${activePose.score.toFixed(2)}) — re-importable`,
+                action: () => exportFromEndpoint('/api/export/pdb', {
+                    kind: 'complex',
+                    filename: `${pSlug}-${lSlug}-complex.pdb`,
+                    seqHash: activeProteinData.seqHash,
+                    protein: activeProteinData,
+                    centerOffset: activeProteinData.structure?.centerOffset || { x: 0, y: 0, z: 0 },
+                    dockedLigand: {
+                        name: activeDockResult.ligandName,
+                        smiles: activeDockResult.ligandSmiles,
+                        pose: activePose,
+                        engine: activeDockResult.engine,
+                        pocketSource: activeDockResult.pocket?.source,
+                    },
+                }, `${pSlug}-${lSlug}-complex.pdb`, 'chemical/x-pdb;charset=utf-8'),
+            });
+            items.push({
+                title: `Export All ${activeDockResult.poses.length} Poses (.sdf)`,
+                sub: 'Multi-pose docked ligands with docking scores',
+                action: () => exportFromEndpoint('/api/export/sdf', {
+                    filename: `${pSlug}-${lSlug}-poses.sdf`,
+                    records: activeDockResult.poses.map((pose) => ({
+                        name: `${activeDockResult.ligandName} (Pose #${pose.rank})`,
+                        atoms: pose.ligand.atoms,
+                        bonds: pose.ligand.bonds,
+                        properties: {
+                            LIGAND_NAME: activeDockResult.ligandName,
+                            SMILES: activeDockResult.ligandSmiles,
+                            RECEPTOR_NAME: activeProteinData.name || '',
+                            POSE_RANK: pose.rank,
+                            DOCKING_SCORE: pose.score,
+                            DOCKING_ENGINE: activeDockResult.engine,
+                        },
+                    })),
+                }, `${pSlug}-${lSlug}-poses.sdf`, 'chemical/x-mdl-sdfile;charset=utf-8'),
+            });
+        }
+
+        items.push({
+            title: hasDock ? 'Export Protein Only (.pdb)' : 'Export Protein (.pdb)',
+            sub: 'Full receptor PDB structure (PyMOL / ChimeraX)',
+            action: () => exportFromEndpoint('/api/export/pdb', {
+                kind: 'protein',
+                filename: `${pSlug}.pdb`,
+                seqHash: activeProteinData.seqHash,
+                protein: activeProteinData,
+                centerOffset: activeProteinData.structure?.centerOffset || { x: 0, y: 0, z: 0 },
+            }, `${pSlug}.pdb`, 'chemical/x-pdb;charset=utf-8'),
+        });
+
+        items.push({
+            title: 'Export Sequence (.fasta)',
+            sub: `Amino acid sequence (${activeProteinData.stats?.length || 0} aa)`,
+            action: () => {
+                const header = activeProteinData.header?.startsWith('>')
+                    ? activeProteinData.header
+                    : `>${activeProteinData.header || activeProteinData.name || 'Protein'}`;
+                const seq = activeProteinData.sequence || '';
+                const wrapped = seq.match(/.{1,60}/g)?.join('\n') || seq;
+                triggerFileDownload(`${header}\n${wrapped}\n`, `${pSlug}.fasta`, 'text/plain;charset=utf-8');
+            },
+        });
+    }
+
+    for (const item of items) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'export-menu-item';
+        btn.setAttribute('role', 'menuitem');
+        btn.innerHTML = `<span class="export-item-title">${escapeHtml(item.title)}</span><span class="export-item-sub">${escapeHtml(item.sub)}</span>`;
+        btn.addEventListener('click', () => {
+            closeExportMenu();
+            item.action();
+        });
+        exportMenu.appendChild(btn);
     }
 }
 
@@ -1529,6 +1792,16 @@ async function renderFromSmiles(smilesStr, { iupacName = null, name = null, sour
     const finalIupac = iupacName || finalName || parsed.smiles;
 
     activeSmiles = parsed.smiles;
+    activeMolecule3D = molecule3D;
+    activeMoleculeMeta = {
+        iupacName: finalIupac,
+        name: finalName || finalIupac,
+        smiles: parsed.smiles,
+        formula: info.formulaPretty,
+        molecularWeight: Number(info.molecularWeight.toFixed(2)),
+    };
+    activeProteinData = null;
+    activeDockResult = null;
     iupacInput.value = finalIupac;
 
     renderer.setMolecule(molecule3D, true);
@@ -1627,21 +1900,48 @@ colorButtons.forEach((btn) => {
     });
 });
 
-// FASTA Modal interactions
-openFastaBtn.addEventListener('click', openFastaModal);
+// Export Dropdown interactions
+exportMenuBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isOpen = exportMenu.classList.contains('open');
+    if (isOpen) {
+        closeExportMenu();
+    } else {
+        buildExportMenuItems();
+        exportMenu.classList.add('open');
+        exportMenu.setAttribute('aria-hidden', 'false');
+        exportMenuBtn.setAttribute('aria-expanded', 'true');
+    }
+});
+
+document.addEventListener('click', (e) => {
+    if (!exportMenu.contains(e.target) && e.target !== exportMenuBtn) {
+        closeExportMenu();
+    }
+});
+
+// Unified Import Modal interactions
+openFastaBtn.addEventListener('click', () => {
+    closeExportMenu();
+    openFastaModal();
+});
 closeFastaModalBtn.addEventListener('click', closeFastaModal);
 cancelFastaBtn.addEventListener('click', closeFastaModal);
 fastaModalBackdrop.addEventListener('click', (e) => {
     if (e.target === fastaModalBackdrop) closeFastaModal();
 });
 window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && fastaModalBackdrop.classList.contains('open')) {
-        closeFastaModal();
+    if (e.key === 'Escape') {
+        closeExportMenu();
+        if (fastaModalBackdrop.classList.contains('open')) {
+            closeFastaModal();
+        }
     }
 });
 
 const readFastaFile = (file) => {
     if (!file) return;
+    selectedImportFilename = file.name;
     fastaFileName.textContent = `Selected file: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
     const reader = new FileReader();
     reader.onload = () => {
@@ -1665,7 +1965,7 @@ fastaDropzone.addEventListener('drop', (e) => {
 });
 
 submitFastaBtn.addEventListener('click', () => {
-    loadProteinFASTA(fastaTextarea.value, { recordIndex: 0, forceRefresh: false });
+    importStructureUnified(fastaTextarea.value, selectedImportFilename);
 });
 
 toggleHydrogenBtn.addEventListener('click', () => {

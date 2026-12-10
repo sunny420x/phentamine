@@ -25,6 +25,13 @@ import {
     buildDockingSummaryPrompt,
     generateDockingAISummary,
 } from './geminiService.js';
+import {
+    serializeSDF,
+    parseSDF,
+    serializeSmallMoleculePDB,
+    serializeProteinOrComplexPDB,
+    parseImportedPDB,
+} from './structureIO.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,8 +44,8 @@ export function createApp() {
     app.set('view engine', 'html');
     app.set('views', __dirname);
 
-    // JSON body parser for API endpoints (supports multi-record FASTA and docking payloads)
-    app.use(express.json({ limit: '2mb' }));
+    // JSON body parser for API endpoints (supports large full-atom PDB uploads up to 15mb)
+    app.use(express.json({ limit: '15mb' }));
 
     // Serve only public frontend asset directories (keep server.js, db.js, data/ private)
     app.use('/css', express.static(path.join(__dirname, 'css')));
@@ -206,6 +213,88 @@ export function createApp() {
             const status = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
             return res.status(status).json({
                 error: err?.message || 'Failed to generate AI summary from Gemini API',
+            });
+        }
+    });
+
+    // --- Structure Export & Unified Round-Trip Import (.sdf, .mol, .pdb, .fasta) ---
+
+    app.post('/api/export/sdf', (req, res) => {
+        try {
+            const records = Array.isArray(req.body?.records) ? req.body.records : [];
+            if (records.length === 0) {
+                return res.status(400).json({ error: 'No molecule records provided for SDF export' });
+            }
+            const sdfText = serializeSDF(records);
+            const filename = String(req.body?.filename || 'molecule.sdf').replace(/[^a-zA-Z0-9._-]/g, '_');
+            res.set('Content-Type', 'chemical/x-mdl-sdfile; charset=utf-8');
+            res.set('Content-Disposition', `attachment; filename="${filename}"`);
+            res.set('Cache-Control', 'no-store');
+            return res.send(sdfText);
+        } catch (err) {
+            return res.status(400).json({ error: err?.message || 'Failed to export SDF' });
+        }
+    });
+
+    app.post('/api/export/pdb', (req, res) => {
+        try {
+            const kind = req.body?.kind || 'molecule';
+            let pdbText;
+            if (kind === 'molecule') {
+                pdbText = serializeSmallMoleculePDB(req.body || {});
+            } else {
+                pdbText = serializeProteinOrComplexPDB({
+                    seqHash: req.body?.seqHash || null,
+                    protein: req.body?.protein || {},
+                    centerOffset: req.body?.centerOffset || { x: 0, y: 0, z: 0 },
+                    dockedLigand: req.body?.dockedLigand || null,
+                });
+            }
+            const filename = String(req.body?.filename || 'structure.pdb').replace(/[^a-zA-Z0-9._-]/g, '_');
+            res.set('Content-Type', 'chemical/x-pdb; charset=utf-8');
+            res.set('Content-Disposition', `attachment; filename="${filename}"`);
+            res.set('Cache-Control', 'no-store');
+            return res.send(pdbText);
+        } catch (err) {
+            return res.status(400).json({ error: err?.message || 'Failed to export PDB' });
+        }
+    });
+
+    app.post('/api/import/structure', async (req, res) => {
+        const content = typeof req.body?.content === 'string' ? req.body.content : '';
+        const filename = typeof req.body?.filename === 'string' ? req.body.filename.trim() : '';
+        if (!content.trim()) {
+            return res.status(400).json({ error: 'Please choose a file (.fasta, .sdf, .mol, .pdb) or paste structure content' });
+        }
+
+        const ext = filename.includes('.') ? filename.split('.').pop().toLowerCase() : '';
+        const head = content.slice(0, 4000);
+
+        let format = ext;
+        if (!['sdf', 'mol', 'pdb', 'fasta', 'fa', 'faa', 'fna'].includes(format)) {
+            if (head.includes('V2000') || head.includes('M  END') || content.includes('$$$$')) {
+                format = 'sdf';
+            } else if (/^(?:ATOM  |HETATM|HEADER|REMARK)/m.test(head)) {
+                format = 'pdb';
+            } else {
+                format = 'fasta';
+            }
+        }
+
+        try {
+            let result;
+            if (format === 'sdf' || format === 'mol') {
+                result = parseSDF(content);
+            } else if (format === 'pdb') {
+                result = parseImportedPDB(content, filename || 'imported.pdb');
+            } else {
+                result = await resolveProteinFromFASTA(content, { recordIndex: 0 });
+            }
+            res.set('Cache-Control', 'no-store');
+            return res.json(result);
+        } catch (err) {
+            return res.status(400).json({
+                error: err?.message || `Unable to import ${format.toUpperCase()} structure`,
             });
         }
     });
