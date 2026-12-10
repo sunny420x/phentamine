@@ -20,7 +20,18 @@ import { getElementData } from './js/chemistry.js';
 import { parseSMILES } from './js/smilesParser.js';
 import { generate3DCoordinates } from './js/layout3d.js';
 import { PDB_CACHE_DIR, AMINO_ACIDS } from './proteinService.js';
-import { getProteinCache } from './db.js';
+import { getProteinCache, getDockingCache, saveDockingCache } from './db.js';
+
+const DOCK_CACHE_SCHEMA_VERSION = 'v2';
+
+export function buildDockingCacheKey({ seqHash, ligandSmiles, engineTag }) {
+    if (!seqHash || !ligandSmiles || !engineTag) return null;
+    return crypto
+        .createHash('sha256')
+        .update(`${DOCK_CACHE_SCHEMA_VERSION}|${seqHash}|${ligandSmiles}|${engineTag}`)
+        .digest('hex')
+        .slice(0, 48);
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -41,6 +52,7 @@ export function getDockingConfig() {
         maxConcurrent: clampInt(process.env.VINA_MAX_CONCURRENT, 3, 1, 8),
         maxQueue: clampInt(process.env.DOCK_MAX_QUEUE, 12, 1, 50),
         vinaTimeoutMs: clampInt(process.env.VINA_TIMEOUT_MS, 180000, 15000, 600000),
+        vinaSeed: clampInt(process.env.VINA_SEED, 42, 0, 2147483647),
     };
 }
 
@@ -1456,6 +1468,7 @@ async function runAutoDockVina(
                 '--size_y', '22',
                 '--size_z', '22',
                 '--cpu', String(cfg.vinaCpu),
+                '--seed', String(cfg.vinaSeed),
                 '--exhaustiveness', String(exVal),
                 '--num_modes', '5',
                 '--out', outPdbqtPath,
@@ -1483,6 +1496,30 @@ async function runAutoDockVina(
 }
 
 /**
+ * Fast cache lookup for a single docking request (bypasses the 3-slot CPU queue on hit).
+ */
+export async function lookupCachedSingleDock({ smiles, ligandName = null, seqHash = null }) {
+    if (!smiles || !seqHash) return null;
+    try {
+        const parsed = parseSMILES(smiles);
+        const pdbPath = path.join(PDB_CACHE_DIR, `${seqHash}.pdb`);
+        const hasRealPdb = fs.existsSync(pdbPath);
+        const tools = await checkDockingTools();
+        const engineTag = tools.vinaReady && hasRealPdb ? 'vina' : 'prelim';
+        const cacheKey = buildDockingCacheKey({ seqHash, ligandSmiles: parsed.smiles, engineTag });
+        const cached = await getDockingCache(cacheKey);
+        if (!cached) return null;
+        return {
+            ...cached,
+            ligandName: ligandName || cached.ligandName || smiles,
+            cached: true,
+        };
+    } catch {
+        return null;
+    }
+}
+
+/**
  * Main Hybrid Docking entrypoint.
  */
 export async function runMolecularDocking({
@@ -1492,6 +1529,7 @@ export async function runMolecularDocking({
     centerOffset = { x: 0, y: 0, z: 0 },
     isAlphaFold = false,
     fallbackStructure = null,
+    forceRefresh = false,
     onProgress = null,
 }) {
     const startedAt = Date.now();
@@ -1501,9 +1539,25 @@ export async function runMolecularDocking({
         throw new Error('Ligand must contain at least 1 heavy atom');
     }
 
-    // 1. Load protein heavy atoms from cached PDB file (or SQLite cache / schematic fallback)
+    // 1. Load protein heavy atoms from cached PDB file (or database cache / schematic fallback)
     const pdbPath = seqHash ? path.join(PDB_CACHE_DIR, `${seqHash}.pdb`) : null;
     const hasRealPdb = Boolean(pdbPath && fs.existsSync(pdbPath));
+    const tools = await checkDockingTools();
+    const expectedEngineTag = tools.vinaReady && hasRealPdb ? 'vina' : 'prelim';
+    const cacheKey = buildDockingCacheKey({ seqHash, ligandSmiles: ligand.smiles, engineTag: expectedEngineTag });
+
+    if (!forceRefresh && cacheKey) {
+        const cached = await getDockingCache(cacheKey).catch(() => null);
+        if (cached && cached.poses?.length > 0) {
+            onProgress?.({ progress: 100, stage: 'cached', engine: cached.engine });
+            return {
+                ...cached,
+                ligandName: ligandName || cached.ligandName || smiles,
+                elapsedMs: Date.now() - startedAt,
+                cached: true,
+            };
+        }
+    }
 
     let proteinData;
     if (hasRealPdb) {
@@ -1526,7 +1580,6 @@ export async function runMolecularDocking({
     const pocket = detectBindingPocket(proteinData.atoms, proteinData.coLigandPocket, isAlphaFold);
 
     // 3. Try AutoDock Vina if installed and real PDB exists; otherwise use Built-in Heuristic Engine
-    const tools = await checkDockingTools();
     let poses = null;
     let engine = 'Heuristic Docking (Preliminary)';
     let isRealVina = false;
@@ -1556,7 +1609,7 @@ export async function runMolecularDocking({
         onProgress?.({ progress: 95, stage: 'analyzing_interactions', engine: 'Heuristic Docking (Preliminary)' });
     }
 
-    return {
+    const resultPayload = {
         engine,
         isRealVina,
         vinaInstalled: tools.vinaReady,
@@ -1565,15 +1618,33 @@ export async function runMolecularDocking({
         ligandSmiles: ligand.smiles,
         pocket,
         poses,
+        cached: false,
         disclaimer: isRealVina
             ? 'Binding free energy ΔG computed via AutoDock Vina'
             : 'Preliminary heuristic estimate for educational visualization (install vina + obabel to enable AutoDock Vina)',
     };
+
+    const actualEngineTag = isRealVina ? 'vina' : 'prelim';
+    const saveKey = buildDockingCacheKey({ seqHash, ligandSmiles: ligand.smiles, engineTag: actualEngineTag });
+    if (saveKey && poses.length > 0) {
+        await saveDockingCache({
+            cacheKey: saveKey,
+            seqHash,
+            ligandSmiles: ligand.smiles,
+            ligandName: resultPayload.ligandName,
+            engine,
+            bestScore: poses[0]?.score ?? null,
+            payload: resultPayload,
+        }).catch(() => {});
+    }
+
+    return resultPayload;
 }
 
 /**
  * Batch Virtual Screening: loads protein heavy atoms and detects the binding pocket ONCE,
- * then docks all provided ligands into the exact same pocket and returns them ranked by best score.
+ * then docks all provided ligands into the exact same pocket (reusing DB cache per ligand!)
+ * and returns them ranked by best score.
  */
 export async function runBatchMolecularDocking({
     ligands = [], // [{ smiles, ligandName }]
@@ -1581,6 +1652,7 @@ export async function runBatchMolecularDocking({
     centerOffset = { x: 0, y: 0, z: 0 },
     isAlphaFold = false,
     fallbackStructure = null,
+    forceRefresh = false,
     onProgress = null,
 }) {
     const startedAt = Date.now();
@@ -1641,6 +1713,30 @@ export async function runBatchMolecularDocking({
                 throw new Error('Ligand has no heavy atoms');
             }
 
+            const expectedTag = tools.vinaReady && hasRealPdb ? 'vina' : 'prelim';
+            const cacheKey = buildDockingCacheKey({ seqHash, ligandSmiles: ligand.smiles, engineTag: expectedTag });
+            if (!forceRefresh && cacheKey) {
+                const cachedHit = await getDockingCache(cacheKey).catch(() => null);
+                if (cachedHit && cachedHit.poses?.length > 0) {
+                    results.push({
+                        ...cachedHit,
+                        ligandName: entry.ligandName || cachedHit.ligandName || entry.smiles,
+                        bestScore: cachedHit.poses[0]?.score ?? 0,
+                        elapsedMs: Date.now() - ligStart,
+                        cached: true,
+                    });
+                    onProgress?.({
+                        progress: Math.min(99, Math.round(((idx + 1) / total) * 100)),
+                        stage: 'cached',
+                        engine: cachedHit.engine,
+                        currentIndex: idx + 1,
+                        totalCount: total,
+                        currentLigand: ligLabel,
+                    });
+                    continue;
+                }
+            }
+
             let poses = null;
             let engine = 'Heuristic Docking (Preliminary)';
             let isRealVina = false;
@@ -1683,7 +1779,7 @@ export async function runBatchMolecularDocking({
                 });
             }
 
-            results.push({
+            const itemPayload = {
                 engine,
                 isRealVina,
                 vinaInstalled: tools.vinaReady,
@@ -1693,10 +1789,26 @@ export async function runBatchMolecularDocking({
                 pocket,
                 poses,
                 bestScore: poses[0]?.score ?? 0,
+                cached: false,
                 disclaimer: isRealVina
                     ? 'Binding free energy ΔG computed via AutoDock Vina'
                     : 'Preliminary heuristic estimate for educational visualization (install vina + obabel to enable AutoDock Vina)',
-            });
+            };
+
+            const saveKey = buildDockingCacheKey({ seqHash, ligandSmiles: ligand.smiles, engineTag: isRealVina ? 'vina' : 'prelim' });
+            if (saveKey && poses.length > 0) {
+                await saveDockingCache({
+                    cacheKey: saveKey,
+                    seqHash,
+                    ligandSmiles: ligand.smiles,
+                    ligandName: itemPayload.ligandName,
+                    engine,
+                    bestScore: itemPayload.bestScore,
+                    payload: itemPayload,
+                }).catch(() => {});
+            }
+
+            results.push(itemPayload);
         } catch (err) {
             errors.push({
                 query: entry.ligandName || entry.smiles || 'Unknown',

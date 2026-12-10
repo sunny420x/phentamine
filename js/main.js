@@ -1051,8 +1051,9 @@ function renderProteinDockingTab(protein) {
         const pocketMeta = document.createElement('div');
         pocketMeta.className = 'protein-seq-summary';
         pocketMeta.innerHTML = `
-            <span class="protein-meta-pill">Pocket: ${res.pocket?.source || 'Auto'}</span>
+            <span class="protein-meta-pill">Pocket: ${escapeHtml(res.pocket?.source || 'Auto')}</span>
             <span class="protein-meta-pill">${res.elapsedMs} ms</span>
+            ${res.cached ? `<span class="protein-meta-pill">${escapeHtml(t('dockCachedBadge'))}</span>` : ''}
         `;
         card.appendChild(pocketMeta);
 
@@ -1081,6 +1082,19 @@ function renderProteinDockingTab(protein) {
             renderProteinRightPanel(protein);
         });
 
+        const reDockBtn = document.createElement('button');
+        reDockBtn.type = 'button';
+        reDockBtn.className = 'dock-action-btn';
+        reDockBtn.textContent = t('reDockBtn');
+        reDockBtn.disabled = isDocking;
+        reDockBtn.addEventListener('click', () => {
+            runDockingRequest({
+                smiles: res.ligandSmiles,
+                ligandName: res.ligandName,
+                forceRefresh: true,
+            });
+        });
+
         const clearBtn = document.createElement('button');
         clearBtn.type = 'button';
         clearBtn.className = 'dock-action-btn danger';
@@ -1098,6 +1112,7 @@ function renderProteinDockingTab(protein) {
         actRow.appendChild(focusBtn);
         actRow.appendChild(fullBtn);
         actRow.appendChild(aiBtn);
+        actRow.appendChild(reDockBtn);
         actRow.appendChild(clearBtn);
         card.appendChild(actRow);
 
@@ -1211,6 +1226,9 @@ function formatDockStageText(job) {
         });
     }
     if (job.status === 'completed') {
+        if (job.stage === 'cached' || job.result?.cached) {
+            return t('dockToastCached');
+        }
         const sec = ((job.elapsedMs || 0) / 1000).toFixed(1);
         return t('dockToastDone', { sec });
     }
@@ -1320,7 +1338,7 @@ async function submitAndPollDockJob(payload, fallbackTitle) {
     }
 }
 
-async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName = null }) {
+async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName = null, forceRefresh = false }) {
     if (!activeProteinData || isDocking) return;
 
     isDocking = true;
@@ -1339,6 +1357,7 @@ async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName 
             centerOffset: activeProteinData.structure?.centerOffset || { x: 0, y: 0, z: 0 },
             isAlphaFold: Boolean(activeProteinData.structure?.hasPlddt),
             fallbackStructure: activeProteinData.structure || null,
+            refresh: Boolean(forceRefresh),
         };
 
         const data = await submitAndPollDockJob(body, `Docking · ${displayLabel}`);

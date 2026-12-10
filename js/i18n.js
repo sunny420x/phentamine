@@ -116,6 +116,9 @@ export const TRANSLATIONS = {
         dockToastRunningPrelim: 'Running preliminary docking...',
         dockToastAnalyzing: 'Analyzing pocket interactions...',
         dockToastDone: 'Completed in {sec}s',
+        dockToastCached: 'Loaded instantly from database cache',
+        dockCachedBadge: 'DB Cache',
+        reDockBtn: '↻ Re-dock',
         dockToastBatchItem: 'Ligand {idx}/{total}: {name}',
         dockToastMeta: 'Slots {active}/{max} · CPU {pct}%',
 
@@ -347,6 +350,9 @@ export const TRANSLATIONS = {
         dockToastRunningPrelim: 'กำลังคำนวณ Docking เบื้องต้น...',
         dockToastAnalyzing: 'กำลังวิเคราะห์อันตรกิริยาในโพรงจับ...',
         dockToastDone: 'คำนวณเสร็จสิ้นใน {sec} วินาที',
+        dockToastCached: 'โหลดทันทีจากแคชฐานข้อมูล',
+        dockCachedBadge: 'จากแคช',
+        reDockBtn: '↻ คำนวณใหม่',
         dockToastBatchItem: 'สารที่ {idx}/{total}: {name}',
         dockToastMeta: 'คิว {active}/{max} · CPU {pct}%',
 

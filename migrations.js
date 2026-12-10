@@ -110,6 +110,27 @@ export const MIGRATIONS = [
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
         ],
     },
+    {
+        version: 5,
+        name: '005_create_docking_cache',
+        statements: [
+            `CREATE TABLE IF NOT EXISTS docking_cache (
+                cache_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                seq_hash VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                ligand_smiles VARCHAR(512) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                ligand_name VARCHAR(255) NULL,
+                engine VARCHAR(80) NOT NULL,
+                best_score DOUBLE NULL,
+                payload_json LONGTEXT NOT NULL,
+                hit_count INT UNSIGNED NOT NULL DEFAULT 1,
+                created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                PRIMARY KEY (cache_key),
+                KEY idx_docking_cache_seq_hash (seq_hash),
+                KEY idx_docking_cache_updated (updated_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+        ],
+    },
 ];
 
 function computeMigrationChecksum(migration) {

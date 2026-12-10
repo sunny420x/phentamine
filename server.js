@@ -36,6 +36,7 @@ import {
     getDockQueueStats,
     getDockJob,
     enqueueDockJob,
+    lookupCachedSingleDock,
     runMolecularDocking,
     runBatchMolecularDocking,
 } from './dockingService.js';
@@ -259,6 +260,7 @@ export function createApp() {
             centerOffset: body?.centerOffset || { x: 0, y: 0, z: 0 },
             isAlphaFold: Boolean(body?.isAlphaFold),
             fallbackStructure: body?.fallbackStructure || null,
+            forceRefresh: body?.refresh === true || body?.refresh === '1',
         };
     }
 
@@ -311,6 +313,7 @@ export function createApp() {
             centerOffset: body?.centerOffset || { x: 0, y: 0, z: 0 },
             isAlphaFold: Boolean(body?.isAlphaFold),
             fallbackStructure: body?.fallbackStructure || null,
+            forceRefresh: body?.refresh === true || body?.refresh === '1',
         };
     }
 
@@ -349,6 +352,35 @@ export function createApp() {
             }
 
             const prepared = await prepareSingleDockInput(req.body);
+            // Fast path: return DB-cached docking result immediately without occupying a Vina CPU slot!
+            if (!prepared.forceRefresh && prepared.seqHash) {
+                const cached = await lookupCachedSingleDock(prepared);
+                if (cached) {
+                    const stats = getDockQueueStats();
+                    res.set('Cache-Control', 'no-store');
+                    return res.status(200).json({
+                        jobId: 'cached',
+                        kind: 'single',
+                        status: 'completed',
+                        progress: 100,
+                        stage: 'cached',
+                        engine: cached.engine,
+                        ligandName: prepared.ligandName || cached.ligandName || prepared.smiles,
+                        currentLigand: prepared.ligandName || cached.ligandName || prepared.smiles,
+                        currentIndex: 1,
+                        totalCount: 1,
+                        queuePosition: 0,
+                        activeCount: stats.activeCount,
+                        queuedCount: stats.queuedCount,
+                        maxConcurrent: stats.maxConcurrent,
+                        vinaCpu: stats.vinaCpu,
+                        vinaCpuPercent: stats.vinaCpuPercent,
+                        elapsedMs: 1,
+                        result: { ...cached, resolvedMeta: prepared.resolvedMeta },
+                    });
+                }
+            }
+
             const { snapshot } = enqueueDockJob({
                 kind: 'single',
                 ligandName: prepared.ligandName || prepared.smiles,

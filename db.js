@@ -463,3 +463,74 @@ export async function deleteProteinLibraryItem(id) {
     const [result] = await db.query('DELETE FROM protein_library WHERE id = ?', [id]);
     return Number(result.affectedRows || 0) > 0;
 }
+
+// --- Molecular Docking Results Cache ---
+
+export async function getDockingCache(cacheKey) {
+    if (!cacheKey) return null;
+    const db = await getPool();
+    const [rows] = await db.query(
+        `SELECT cache_key, engine, best_score, payload_json, hit_count, created_at, updated_at
+         FROM docking_cache
+         WHERE cache_key = ?
+         LIMIT 1`,
+        [cacheKey]
+    );
+    const row = rows[0];
+    if (!row) return null;
+    try {
+        await db.query(
+            'UPDATE docking_cache SET hit_count = hit_count + 1, updated_at = CURRENT_TIMESTAMP(3) WHERE cache_key = ?',
+            [cacheKey]
+        );
+        return {
+            ...JSON.parse(row.payload_json),
+            cached: true,
+            hitCount: Number(row.hit_count || 1) + 1,
+            cachedAt: toIsoTimestamp(row.created_at),
+        };
+    } catch {
+        return null;
+    }
+}
+
+export async function saveDockingCache({
+    cacheKey,
+    seqHash,
+    ligandSmiles,
+    ligandName = null,
+    engine,
+    bestScore = null,
+    payload,
+}) {
+    if (!cacheKey || !seqHash || !ligandSmiles || !payload) return;
+    const db = await getPool();
+    await db.query(
+        `INSERT INTO docking_cache (
+            cache_key, seq_hash, ligand_smiles, ligand_name, engine, best_score, payload_json
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE
+            ligand_name = COALESCE(VALUES(ligand_name), ligand_name),
+            engine = VALUES(engine),
+            best_score = VALUES(best_score),
+            payload_json = VALUES(payload_json),
+            hit_count = hit_count + 1,
+            updated_at = CURRENT_TIMESTAMP(3)`,
+        [
+            cacheKey,
+            seqHash,
+            ligandSmiles,
+            ligandName ? String(ligandName).slice(0, 250) : null,
+            String(engine || 'Unknown').slice(0, 80),
+            Number.isFinite(bestScore) ? bestScore : null,
+            JSON.stringify(payload),
+        ]
+    );
+}
+
+export async function clearDockingCache() {
+    const db = await getPool();
+    const [result] = await db.query('DELETE FROM docking_cache');
+    return Number(result.affectedRows || 0);
+}
