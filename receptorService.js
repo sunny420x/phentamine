@@ -503,9 +503,9 @@ export async function getReceptorAffinityProfile(rawSmiles, { forceRefresh = fal
         throw new Error('SMILES is required');
     }
 
-    // 1. Check SQLite cache
+    // 1. Check database cache
     if (!forceRefresh) {
-        const cached = getReceptorCache(smiles);
+        const cached = await getReceptorCache(smiles).catch(() => null);
         if (cached) {
             return cached;
         }
@@ -539,13 +539,13 @@ export async function getReceptorAffinityProfile(rawSmiles, { forceRefresh = fal
                 matchedCount: 0,
                 receptors: aggregateReceptorActivities([]),
             };
-            saveReceptorCache({
+            await saveReceptorCache({
                 smiles,
                 inchikey: notFoundPayload.inchikey,
                 chemblId: null,
                 pubchemCid: notFoundPayload.pubchemCid,
                 payload: notFoundPayload,
-            });
+            }).catch(() => {});
             return { ...notFoundPayload, cached: false };
         }
 
@@ -567,13 +567,13 @@ export async function getReceptorAffinityProfile(rawSmiles, { forceRefresh = fal
             receptors,
         };
 
-        saveReceptorCache({
+        await saveReceptorCache({
             smiles,
             inchikey: payload.inchikey,
             chemblId: payload.chemblId,
             pubchemCid: payload.pubchemCid,
             payload,
-        });
+        }).catch(() => {});
 
         return { ...payload, cached: false };
     } catch (err) {

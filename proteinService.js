@@ -595,9 +595,9 @@ export async function resolveProteinFromFASTA(rawFasta, { recordIndex = 0, force
         length: r.sequence.length,
     }));
 
-    // 1. Check SQLite cache (ensure PDB file & centerOffset also exist for docking)
+    // 1. Check database cache (ensure PDB file & centerOffset also exist for docking)
     if (!forceRefresh) {
-        const cached = getProteinCache(seqHash);
+        const cached = await getProteinCache(seqHash).catch(() => null);
         const pdbExists = fs.existsSync(path.join(PDB_CACHE_DIR, `${seqHash}.pdb`));
         if (cached && pdbExists && cached.structure?.centerOffset) {
             return {
@@ -654,13 +654,13 @@ export async function resolveProteinFromFASTA(rawFasta, { recordIndex = 0, force
             isSchematicFallback: false,
         };
 
-        saveProteinCache({
+        await saveProteinCache({
             seqHash,
             uniprotId: payload.uniprotId,
             pdbId: payload.pdbId,
             source: payload.source,
             payload,
-        });
+        }).catch(() => {});
 
         return {
             ...payload,
@@ -983,13 +983,13 @@ export async function importExternalProtein({
             selectedIndex: 0,
         };
 
-        saveProteinCache({
+        await saveProteinCache({
             seqHash,
             uniprotId: payload.uniprotId,
             pdbId: payload.pdbId,
             source: payload.source,
             payload,
-        });
+        }).catch(() => {});
 
         return payload;
     }

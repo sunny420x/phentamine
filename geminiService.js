@@ -4,13 +4,9 @@
  * Molecular Docking pocket interactions, and calls the Gemini REST API.
  */
 
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { loadDotEnv } from './env.js';
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const ENV_PATH = path.join(__dirname, '.env');
+export { loadDotEnv };
 
 const REQUEST_TIMEOUT_MS = 35000;
 
@@ -42,34 +38,6 @@ const MODEL_ID_REGEX = /^gemini-[a-z0-9.\-]+$/i;
 let cachedLiveModels = null;
 let cachedLiveModelsAt = 0;
 const LIVE_MODELS_TTL_MS = 10 * 60 * 1000;
-
-/**
- * Lightweight zero-dependency .env file loader (reads current .env without overriding explicit process.env).
- */
-export function loadDotEnv(envFilePath = ENV_PATH) {
-    if (!fs.existsSync(envFilePath)) return {};
-    const parsed = {};
-    const content = fs.readFileSync(envFilePath, 'utf8');
-    for (const rawLine of content.split(/\r?\n/)) {
-        const line = rawLine.trim();
-        if (!line || line.startsWith('#')) continue;
-        const eqIdx = line.indexOf('=');
-        if (eqIdx <= 0) continue;
-        const key = line.slice(0, eqIdx).trim();
-        let val = line.slice(eqIdx + 1).trim();
-        if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-            val = val.slice(1, -1);
-        }
-        parsed[key] = val;
-        if (process.env[key] === undefined || process.env[key] === '') {
-            process.env[key] = val;
-        }
-    }
-    return parsed;
-}
-
-// Load .env on module import
-loadDotEnv();
 
 export function getGeminiApiKey() {
     // Re-read .env if key wasn't loaded at startup (allows pasting key without restarting)

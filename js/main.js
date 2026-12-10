@@ -649,7 +649,7 @@ async function loadReceptorAffinity(smiles, { forceRefresh = false } = {}) {
         }
 
         receptorSourceText.textContent = data.cached
-            ? 'ChEMBL · SQLite Cache'
+            ? 'ChEMBL · DB Cache'
             : (data.source || 'ChEMBL · Human');
 
         lastReceptorPayload = data;
@@ -2614,7 +2614,7 @@ function renderHistoryPills() {
             renderFromSmiles(item.smiles, {
                 iupacName: item.iupacName || item.name || item.smiles,
                 name: item.name,
-                source: 'SQLite History',
+                source: t('sqliteHistory'),
                 recordHistory: false,
             });
         });

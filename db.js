@@ -1,422 +1,465 @@
 /**
  * db.js
- * SQLite persistence layer for search history and receptor affinity cache
- * using Node.js built-in node:sqlite.
+ * MariaDB / MySQL persistence layer powered by mysql2/promise
+ * with automatic schema tracking & migrations on startup (migrations.js).
  */
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
+import mysql from 'mysql2/promise';
+import { loadDotEnv } from './env.js';
+import { runMigrations } from './migrations.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// Keep local data/ directory for cached .pdb structure files used by docking & export
 export const DATA_DIR = path.join(__dirname, 'data');
-export const DB_PATH = path.join(DATA_DIR, 'history.db');
-
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
-const db = new DatabaseSync(DB_PATH);
-db.exec('PRAGMA journal_mode = WAL;');
-db.exec(`
-    CREATE TABLE IF NOT EXISTS search_history (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        smiles TEXT NOT NULL UNIQUE,
-        iupac_name TEXT,
-        name TEXT,
-        formula TEXT,
-        molecular_weight REAL,
-        search_count INTEGER NOT NULL DEFAULT 1,
-        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-        last_used_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE INDEX IF NOT EXISTS idx_history_last_used
-    ON search_history(last_used_at DESC, id DESC);
+let pool = null;
+let initPromise = null;
+let lastMigrationReport = null;
+let activeDbConfig = null;
 
-    CREATE TABLE IF NOT EXISTS receptor_cache (
-        smiles TEXT PRIMARY KEY,
-        inchikey TEXT,
-        chembl_id TEXT,
-        pubchem_cid INTEGER,
-        payload_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
+function readDbConfig() {
+    loadDotEnv();
+    const host = (process.env.DB_HOST || '127.0.0.1').trim();
+    const parsedPort = Number.parseInt(process.env.DB_PORT || '3306', 10);
+    const port = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 3306;
+    const user = (process.env.DB_USER || 'root').trim();
+    const password = process.env.DB_PASSWORD ?? '';
+    const database = (process.env.DB_NAME || 'phetamine').trim();
+    const parsedLimit = Number.parseInt(process.env.DB_CONNECTION_LIMIT || '10', 10);
+    const connectionLimit = Number.isInteger(parsedLimit) && parsedLimit >= 1 && parsedLimit <= 50 ? parsedLimit : 10;
 
-    CREATE TABLE IF NOT EXISTS protein_cache (
-        seq_hash TEXT PRIMARY KEY,
-        uniprot_id TEXT,
-        pdb_id TEXT,
-        source TEXT,
-        payload_json TEXT NOT NULL,
-        updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-
-    CREATE TABLE IF NOT EXISTS protein_library (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        seq_hash TEXT NOT NULL UNIQUE,
-        name TEXT NOT NULL,
-        uniprot_id TEXT,
-        pdb_id TEXT,
-        source TEXT,
-        length INTEGER,
-        molecular_weight_kda REAL,
-        has_docked_ligand INTEGER NOT NULL DEFAULT 0,
-        payload_json TEXT NOT NULL,
-        import_count INTEGER NOT NULL DEFAULT 1,
-        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-        last_used_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    );
-    CREATE INDEX IF NOT EXISTS idx_protein_library_last_used
-    ON protein_library(last_used_at DESC, id DESC);
-`);
-
-// Safe migration if database was created before iupac_name existed
-const columns = db.prepare('PRAGMA table_info(search_history)').all();
-if (!columns.some((col) => col.name === 'iupac_name')) {
-    db.exec('ALTER TABLE search_history ADD COLUMN iupac_name TEXT;');
+    return { host, port, user, password, database, connectionLimit };
 }
 
-const stmtList = db.prepare(`
-    SELECT id, smiles, iupac_name, name, formula, molecular_weight,
-           search_count, created_at, last_used_at
-    FROM search_history
-    ORDER BY last_used_at DESC, id DESC
-    LIMIT ?
-`);
+function escapeIdentifier(name) {
+    return `\`${String(name).replaceAll('`', '``')}\``;
+}
 
-const stmtUpsert = db.prepare(`
-    INSERT INTO search_history (smiles, iupac_name, name, formula, molecular_weight)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT(smiles) DO UPDATE SET
-        iupac_name = COALESCE(excluded.iupac_name, search_history.iupac_name),
-        name = COALESCE(excluded.name, search_history.name),
-        formula = COALESCE(excluded.formula, search_history.formula),
-        molecular_weight = COALESCE(excluded.molecular_weight, search_history.molecular_weight),
-        search_count = search_history.search_count + 1,
-        last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-`);
+function toIsoTimestamp(val) {
+    if (!val) return null;
+    if (val instanceof Date) return val.toISOString();
+    return String(val);
+}
 
-const stmtGetBySmiles = db.prepare(`
-    SELECT id, smiles, iupac_name, name, formula, molecular_weight,
-           search_count, created_at, last_used_at
-    FROM search_history
-    WHERE smiles = ?
-`);
+/**
+ * Initializes the MariaDB/MySQL connection pool (auto-creating the database if permitted)
+ * and runs all pending schema migrations automatically.
+ */
+export async function initDatabase({ customPool = null } = {}) {
+    if (pool && lastMigrationReport) {
+        return { pool, migrations: lastMigrationReport, config: activeDbConfig };
+    }
+    if (initPromise) {
+        return initPromise;
+    }
 
-const stmtFindByQuery = db.prepare(`
-    SELECT id, smiles, iupac_name, name, formula, molecular_weight,
-           search_count, created_at, last_used_at
-    FROM search_history
-    WHERE lower(iupac_name) = lower(?) OR lower(name) = lower(?)
-    ORDER BY last_used_at DESC
-    LIMIT 1
-`);
+    initPromise = (async () => {
+        if (customPool) {
+            pool = customPool;
+            activeDbConfig = { host: 'custom-pool', port: 0, database: 'custom' };
+        } else {
+            const cfg = readDbConfig();
+            activeDbConfig = {
+                host: cfg.host,
+                port: cfg.port,
+                user: cfg.user,
+                database: cfg.database,
+            };
 
-const stmtDeleteById = db.prepare('DELETE FROM search_history WHERE id = ?');
-const stmtClearAll = db.prepare('DELETE FROM search_history');
+            // Best-effort CREATE DATABASE IF NOT EXISTS (skips gracefully if user only has privileges on existing DB)
+            try {
+                const bootstrapConn = await mysql.createConnection({
+                    host: cfg.host,
+                    port: cfg.port,
+                    user: cfg.user,
+                    password: cfg.password,
+                    connectTimeout: 10000,
+                });
+                try {
+                    await bootstrapConn.query(
+                        `CREATE DATABASE IF NOT EXISTS ${escapeIdentifier(cfg.database)} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+                    );
+                } finally {
+                    await bootstrapConn.end();
+                }
+            } catch (err) {
+                // Only ignore privilege/database-creation errors; real connection errors will surface immediately below
+                if (err?.code && !['ER_DBACCESS_DENIED_ERROR', 'ER_SPECIFIC_ACCESS_DENIED_ERROR', 'ER_ACCESS_DENIED_ERROR'].includes(err.code)) {
+                    // Let pool connection report the exact error clearly
+                }
+            }
 
-// Receptor cache statements
-const stmtGetReceptorCache = db.prepare(`
-    SELECT smiles, inchikey, chembl_id, pubchem_cid, payload_json, updated_at
-    FROM receptor_cache
-    WHERE smiles = ?
-`);
-
-const stmtUpsertReceptorCache = db.prepare(`
-    INSERT INTO receptor_cache (smiles, inchikey, chembl_id, pubchem_cid, payload_json, updated_at)
-    VALUES (?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    ON CONFLICT(smiles) DO UPDATE SET
-        inchikey = excluded.inchikey,
-        chembl_id = excluded.chembl_id,
-        pubchem_cid = excluded.pubchem_cid,
-        payload_json = excluded.payload_json,
-        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-`);
-
-const stmtClearReceptorCache = db.prepare('DELETE FROM receptor_cache');
-
-// Protein 3D structure cache statements
-const stmtGetProteinCache = db.prepare(`
-    SELECT seq_hash, uniprot_id, pdb_id, source, payload_json, updated_at
-    FROM protein_cache
-    WHERE seq_hash = ?
-`);
-
-const stmtUpsertProteinCache = db.prepare(`
-    INSERT INTO protein_cache (seq_hash, uniprot_id, pdb_id, source, payload_json, updated_at)
-    VALUES (?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-    ON CONFLICT(seq_hash) DO UPDATE SET
-        uniprot_id = excluded.uniprot_id,
-        pdb_id = excluded.pdb_id,
-        source = excluded.source,
-        payload_json = excluded.payload_json,
-        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-`);
-
-const stmtClearProteinCache = db.prepare('DELETE FROM protein_cache');
-
-// Protein library statements
-const stmtListProteinLibrary = db.prepare(`
-    SELECT id, seq_hash, name, uniprot_id, pdb_id, source, length,
-           molecular_weight_kda, has_docked_ligand, import_count, created_at, last_used_at
-    FROM protein_library
-    ORDER BY last_used_at DESC, id DESC
-    LIMIT ?
-`);
-
-const stmtGetProteinLibraryById = db.prepare(`
-    SELECT id, seq_hash, name, uniprot_id, pdb_id, source, length,
-           molecular_weight_kda, has_docked_ligand, payload_json, import_count, created_at, last_used_at
-    FROM protein_library
-    WHERE id = ?
-`);
-
-const stmtUpsertProteinLibrary = db.prepare(`
-    INSERT INTO protein_library (
-        seq_hash, name, uniprot_id, pdb_id, source, length,
-        molecular_weight_kda, has_docked_ligand, payload_json
-    )
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(seq_hash) DO UPDATE SET
-        name = excluded.name,
-        uniprot_id = COALESCE(excluded.uniprot_id, protein_library.uniprot_id),
-        pdb_id = COALESCE(excluded.pdb_id, protein_library.pdb_id),
-        source = COALESCE(excluded.source, protein_library.source),
-        length = COALESCE(excluded.length, protein_library.length),
-        molecular_weight_kda = COALESCE(excluded.molecular_weight_kda, protein_library.molecular_weight_kda),
-        has_docked_ligand = excluded.has_docked_ligand,
-        payload_json = excluded.payload_json,
-        import_count = protein_library.import_count + 1,
-        last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-`);
-
-const stmtTouchProteinLibrary = db.prepare(`
-    UPDATE protein_library
-    SET last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-    WHERE id = ?
-`);
-
-const stmtDeleteProteinLibraryById = db.prepare('DELETE FROM protein_library WHERE id = ?');
-
-// One-time backfill from existing protein_cache rows so previously imported proteins appear immediately
-const existingCachedProteins = db.prepare('SELECT seq_hash, uniprot_id, pdb_id, source, payload_json, updated_at FROM protein_cache').all();
-for (const row of existingCachedProteins) {
-    try {
-        const p = JSON.parse(row.payload_json);
-        const already = db.prepare('SELECT 1 FROM protein_library WHERE seq_hash = ?').get(row.seq_hash);
-        if (!already && p && p.structure) {
-            db.prepare(`
-                INSERT OR IGNORE INTO protein_library (
-                    seq_hash, name, uniprot_id, pdb_id, source, length,
-                    molecular_weight_kda, has_docked_ligand, payload_json, created_at, last_used_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `).run(
-                row.seq_hash,
-                p.name || 'Imported Protein',
-                row.uniprot_id || p.uniprotId || null,
-                row.pdb_id || p.pdbId || null,
-                row.source || p.source || null,
-                p.stats?.length || null,
-                p.stats?.molecularWeightKDa || null,
-                p.restoredDocking ? 1 : 0,
-                row.payload_json,
-                row.updated_at,
-                row.updated_at
-            );
+            pool = mysql.createPool({
+                host: cfg.host,
+                port: cfg.port,
+                user: cfg.user,
+                password: cfg.password,
+                database: cfg.database,
+                waitForConnections: true,
+                connectionLimit: cfg.connectionLimit,
+                queueLimit: 0,
+                timezone: 'Z',
+                charset: 'utf8mb4',
+                connectTimeout: 10000,
+            });
         }
-    } catch {
-        // Ignore malformed legacy cache row
+
+        lastMigrationReport = await runMigrations(pool);
+        return { pool, migrations: lastMigrationReport, config: activeDbConfig };
+    })().catch((err) => {
+        initPromise = null;
+        if (pool && !customPool) {
+            pool.end().catch(() => {});
+            pool = null;
+        }
+        throw err;
+    });
+
+    return initPromise;
+}
+
+async function getPool() {
+    if (!pool || !lastMigrationReport) {
+        await initDatabase();
+    }
+    return pool;
+}
+
+export async function closeDatabase() {
+    if (pool) {
+        const current = pool;
+        pool = null;
+        initPromise = null;
+        lastMigrationReport = null;
+        await current.end();
     }
 }
 
-function formatRow(row) {
+export function getDatabaseStatus() {
+    return {
+        engine: 'mysql2',
+        connected: Boolean(pool && lastMigrationReport),
+        host: activeDbConfig?.host || null,
+        port: activeDbConfig?.port || null,
+        database: activeDbConfig?.database || null,
+        schemaVersion: lastMigrationReport?.latestVersion ?? 0,
+        totalMigrations: lastMigrationReport?.totalApplied ?? 0,
+        migrations: lastMigrationReport?.migrations ?? [],
+    };
+}
+
+// --- Search History (Molecules) ---
+
+function formatHistoryRow(row) {
     if (!row) return null;
     return {
-        id: row.id,
+        id: Number(row.id),
         smiles: row.smiles,
         iupacName: row.iupac_name,
         name: row.name,
         formula: row.formula,
-        molecularWeight: row.molecular_weight,
-        searchCount: row.search_count,
-        createdAt: row.created_at,
-        lastUsedAt: row.last_used_at,
+        molecularWeight: row.molecular_weight !== null && row.molecular_weight !== undefined
+            ? Number(row.molecular_weight)
+            : null,
+        searchCount: Number(row.search_count || 1),
+        createdAt: toIsoTimestamp(row.created_at),
+        lastUsedAt: toIsoTimestamp(row.last_used_at),
     };
 }
 
-export function listHistory(limit = 50) {
+export async function listHistory(limit = 50) {
+    const db = await getPool();
     const safeLimit = Math.max(1, Math.min(200, Number.parseInt(limit, 10) || 50));
-    return stmtList.all(safeLimit).map(formatRow);
+    const [rows] = await db.query(
+        `SELECT id, smiles, iupac_name, name, formula, molecular_weight,
+                search_count, created_at, last_used_at
+         FROM search_history
+         ORDER BY last_used_at DESC, id DESC
+         LIMIT ?`,
+        [safeLimit]
+    );
+    return rows.map(formatHistoryRow);
 }
 
-export function findHistoryByQuery(query) {
+export async function findHistoryByQuery(query) {
     const q = (query || '').trim();
     if (!q) return null;
-    return formatRow(stmtFindByQuery.get(q, q));
+    const db = await getPool();
+    const [rows] = await db.query(
+        `SELECT id, smiles, iupac_name, name, formula, molecular_weight,
+                search_count, created_at, last_used_at
+         FROM search_history
+         WHERE LOWER(iupac_name) = LOWER(?) OR LOWER(name) = LOWER(?)
+         ORDER BY last_used_at DESC
+         LIMIT 1`,
+        [q, q]
+    );
+    return formatHistoryRow(rows[0]);
 }
 
-export function upsertHistory({
+export async function upsertHistory({
     smiles,
     iupacName = null,
     name = null,
     formula = null,
     molecularWeight = null,
 }) {
-    stmtUpsert.run(smiles, iupacName, name, formula, molecularWeight);
-    return formatRow(stmtGetBySmiles.get(smiles));
+    const db = await getPool();
+    await db.query(
+        `INSERT INTO search_history (smiles, iupac_name, name, formula, molecular_weight)
+         VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE
+             iupac_name = COALESCE(VALUES(iupac_name), iupac_name),
+             name = COALESCE(VALUES(name), name),
+             formula = COALESCE(VALUES(formula), formula),
+             molecular_weight = COALESCE(VALUES(molecular_weight), molecular_weight),
+             search_count = search_count + 1,
+             last_used_at = CURRENT_TIMESTAMP(3)`,
+        [smiles, iupacName, name, formula, molecularWeight]
+    );
+    const [rows] = await db.query(
+        `SELECT id, smiles, iupac_name, name, formula, molecular_weight,
+                search_count, created_at, last_used_at
+         FROM search_history
+         WHERE smiles = ?
+         LIMIT 1`,
+        [smiles]
+    );
+    return formatHistoryRow(rows[0]);
 }
 
-export function deleteHistoryItem(id) {
-    const result = stmtDeleteById.run(id);
-    return result.changes > 0;
+export async function deleteHistoryItem(id) {
+    const db = await getPool();
+    const [result] = await db.query('DELETE FROM search_history WHERE id = ?', [id]);
+    return Number(result.affectedRows || 0) > 0;
 }
 
-export function clearAllHistory() {
-    const result = stmtClearAll.run();
-    return Number(result.changes || 0);
+export async function clearAllHistory() {
+    const db = await getPool();
+    const [result] = await db.query('DELETE FROM search_history');
+    return Number(result.affectedRows || 0);
 }
 
-export function getReceptorCache(smiles, maxAgeDays = 30) {
-    const key = (smiles || '').trim();
-    if (!key) return null;
-    const row = stmtGetReceptorCache.get(key);
+// --- Receptor Affinity Cache ---
+
+export async function getReceptorCache(smiles) {
+    if (!smiles) return null;
+    const db = await getPool();
+    const [rows] = await db.query(
+        `SELECT smiles, inchikey, chembl_id, pubchem_cid, payload_json, updated_at
+         FROM receptor_cache
+         WHERE smiles = ?
+         LIMIT 1`,
+        [smiles]
+    );
+    const row = rows[0];
     if (!row) return null;
-
-    const updatedMs = Date.parse(row.updated_at);
-    if (Number.isFinite(updatedMs)) {
-        const ageDays = (Date.now() - updatedMs) / (1000 * 60 * 60 * 24);
-        if (ageDays > maxAgeDays) return null;
-    }
-
     try {
-        const payload = JSON.parse(row.payload_json);
         return {
-            ...payload,
+            ...JSON.parse(row.payload_json),
             cached: true,
-            cachedAt: row.updated_at,
+            cachedAt: toIsoTimestamp(row.updated_at),
         };
     } catch {
         return null;
     }
 }
 
-export function saveReceptorCache({ smiles, inchikey = null, chemblId = null, pubchemCid = null, payload }) {
-    const key = (smiles || '').trim();
-    if (!key) return;
-    stmtUpsertReceptorCache.run(
-        key,
-        inchikey,
-        chemblId,
-        pubchemCid,
-        JSON.stringify(payload)
+export async function saveReceptorCache({
+    smiles,
+    inchikey = null,
+    chemblId = null,
+    pubchemCid = null,
+    payload,
+}) {
+    if (!smiles || !payload) return;
+    const db = await getPool();
+    await db.query(
+        `INSERT INTO receptor_cache (smiles, inchikey, chembl_id, pubchem_cid, payload_json, updated_at)
+         VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP(3))
+         ON DUPLICATE KEY UPDATE
+             inchikey = VALUES(inchikey),
+             chembl_id = VALUES(chembl_id),
+             pubchem_cid = VALUES(pubchem_cid),
+             payload_json = VALUES(payload_json),
+             updated_at = CURRENT_TIMESTAMP(3)`,
+        [smiles, inchikey, chemblId, pubchemCid, JSON.stringify(payload)]
     );
 }
 
-export function clearReceptorCache() {
-    const result = stmtClearReceptorCache.run();
-    return Number(result.changes || 0);
+export async function clearReceptorCache() {
+    const db = await getPool();
+    const [result] = await db.query('DELETE FROM receptor_cache');
+    return Number(result.affectedRows || 0);
 }
 
-export function getProteinCache(seqHash, maxAgeDays = 30) {
+// --- Protein 3D Structure Cache ---
+
+export async function getProteinCache(seqHash) {
     if (!seqHash) return null;
-    const row = stmtGetProteinCache.get(seqHash);
+    const db = await getPool();
+    const [rows] = await db.query(
+        `SELECT seq_hash, uniprot_id, pdb_id, source, payload_json, updated_at
+         FROM protein_cache
+         WHERE seq_hash = ?
+         LIMIT 1`,
+        [seqHash]
+    );
+    const row = rows[0];
     if (!row) return null;
-
-    const updatedMs = Date.parse(row.updated_at);
-    if (Number.isFinite(updatedMs)) {
-        const ageDays = (Date.now() - updatedMs) / (1000 * 60 * 60 * 24);
-        if (ageDays > maxAgeDays) return null;
-    }
-
     try {
-        const payload = JSON.parse(row.payload_json);
         return {
-            ...payload,
+            ...JSON.parse(row.payload_json),
             cached: true,
-            cachedAt: row.updated_at,
+            cachedAt: toIsoTimestamp(row.updated_at),
         };
     } catch {
         return null;
     }
 }
 
-export function saveProteinCache({ seqHash, uniprotId = null, pdbId = null, source = null, payload }) {
-    if (!seqHash) return;
-    stmtUpsertProteinCache.run(
-        seqHash,
-        uniprotId,
-        pdbId,
-        source,
-        JSON.stringify(payload)
+export async function saveProteinCache({
+    seqHash,
+    uniprotId = null,
+    pdbId = null,
+    source = null,
+    payload,
+}) {
+    if (!seqHash || !payload) return;
+    const db = await getPool();
+    await db.query(
+        `INSERT INTO protein_cache (seq_hash, uniprot_id, pdb_id, source, payload_json, updated_at)
+         VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP(3))
+         ON DUPLICATE KEY UPDATE
+             uniprot_id = VALUES(uniprot_id),
+             pdb_id = VALUES(pdb_id),
+             source = VALUES(source),
+             payload_json = VALUES(payload_json),
+             updated_at = CURRENT_TIMESTAMP(3)`,
+        [seqHash, uniprotId, pdbId, source, JSON.stringify(payload)]
     );
 }
 
-export function clearProteinCache() {
-    const result = stmtClearProteinCache.run();
-    return Number(result.changes || 0);
+export async function clearProteinCache() {
+    const db = await getPool();
+    const [result] = await db.query('DELETE FROM protein_cache');
+    return Number(result.affectedRows || 0);
 }
+
+// --- Protein Library ---
 
 function formatProteinLibraryMeta(row) {
     if (!row) return null;
     return {
-        id: row.id,
+        id: Number(row.id),
         seqHash: row.seq_hash,
         name: row.name,
         uniprotId: row.uniprot_id,
         pdbId: row.pdb_id,
         source: row.source,
-        length: row.length,
-        molecularWeightKDa: row.molecular_weight_kda,
+        length: row.length !== null && row.length !== undefined ? Number(row.length) : null,
+        molecularWeightKDa: row.molecular_weight_kda !== null && row.molecular_weight_kda !== undefined
+            ? Number(row.molecular_weight_kda)
+            : null,
         hasDockedLigand: Boolean(row.has_docked_ligand),
-        importCount: row.import_count,
-        createdAt: row.created_at,
-        lastUsedAt: row.last_used_at,
+        importCount: Number(row.import_count || 1),
+        createdAt: toIsoTimestamp(row.created_at),
+        lastUsedAt: toIsoTimestamp(row.last_used_at),
     };
 }
 
-export function listProteinLibrary(limit = 100) {
+export async function listProteinLibrary(limit = 100) {
+    const db = await getPool();
     const safeLimit = Math.max(1, Math.min(200, Number.parseInt(limit, 10) || 100));
-    return stmtListProteinLibrary.all(safeLimit).map(formatProteinLibraryMeta);
-}
-
-export function upsertProteinLibrary(proteinPayload) {
-    if (!proteinPayload?.seqHash) return null;
-    stmtUpsertProteinLibrary.run(
-        proteinPayload.seqHash,
-        String(proteinPayload.name || 'Imported Protein').slice(0, 180),
-        proteinPayload.uniprotId || null,
-        proteinPayload.pdbId || null,
-        proteinPayload.source || null,
-        proteinPayload.stats?.length || null,
-        proteinPayload.stats?.molecularWeightKDa || null,
-        proteinPayload.restoredDocking ? 1 : 0,
-        JSON.stringify(proteinPayload)
+    const [rows] = await db.query(
+        `SELECT id, seq_hash, name, uniprot_id, pdb_id, source, length,
+                molecular_weight_kda, has_docked_ligand, import_count, created_at, last_used_at
+         FROM protein_library
+         ORDER BY last_used_at DESC, id DESC
+         LIMIT ?`,
+        [safeLimit]
     );
-    const row = db.prepare(`
-        SELECT id, seq_hash, name, uniprot_id, pdb_id, source, length,
-               molecular_weight_kda, has_docked_ligand, import_count, created_at, last_used_at
-        FROM protein_library WHERE seq_hash = ?
-    `).get(proteinPayload.seqHash);
-    return formatProteinLibraryMeta(row);
+    return rows.map(formatProteinLibraryMeta);
 }
 
-export function getProteinLibraryItem(id) {
-    const row = stmtGetProteinLibraryById.get(id);
+export async function upsertProteinLibrary(proteinPayload) {
+    if (!proteinPayload?.seqHash) return null;
+    const db = await getPool();
+    await db.query(
+        `INSERT INTO protein_library (
+            seq_hash, name, uniprot_id, pdb_id, source, length,
+            molecular_weight_kda, has_docked_ligand, payload_json
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE
+            name = VALUES(name),
+            uniprot_id = COALESCE(VALUES(uniprot_id), uniprot_id),
+            pdb_id = COALESCE(VALUES(pdb_id), pdb_id),
+            source = COALESCE(VALUES(source), source),
+            length = COALESCE(VALUES(length), length),
+            molecular_weight_kda = COALESCE(VALUES(molecular_weight_kda), molecular_weight_kda),
+            has_docked_ligand = VALUES(has_docked_ligand),
+            payload_json = VALUES(payload_json),
+            import_count = import_count + 1,
+            last_used_at = CURRENT_TIMESTAMP(3)`,
+        [
+            proteinPayload.seqHash,
+            String(proteinPayload.name || 'Imported Protein').slice(0, 250),
+            proteinPayload.uniprotId || null,
+            proteinPayload.pdbId || null,
+            proteinPayload.source || null,
+            proteinPayload.stats?.length || null,
+            proteinPayload.stats?.molecularWeightKDa || null,
+            proteinPayload.restoredDocking ? 1 : 0,
+            JSON.stringify(proteinPayload),
+        ]
+    );
+    const [rows] = await db.query(
+        `SELECT id, seq_hash, name, uniprot_id, pdb_id, source, length,
+                molecular_weight_kda, has_docked_ligand, import_count, created_at, last_used_at
+         FROM protein_library
+         WHERE seq_hash = ?
+         LIMIT 1`,
+        [proteinPayload.seqHash]
+    );
+    return formatProteinLibraryMeta(rows[0]);
+}
+
+export async function getProteinLibraryItem(id) {
+    const db = await getPool();
+    const [rows] = await db.query(
+        `SELECT id, seq_hash, name, uniprot_id, pdb_id, source, length,
+                molecular_weight_kda, has_docked_ligand, payload_json, import_count, created_at, last_used_at
+         FROM protein_library
+         WHERE id = ?
+         LIMIT 1`,
+        [id]
+    );
+    const row = rows[0];
     if (!row) return null;
     try {
-        stmtTouchProteinLibrary.run(id);
+        await db.query(
+            'UPDATE protein_library SET last_used_at = CURRENT_TIMESTAMP(3) WHERE id = ?',
+            [id]
+        );
         const payload = JSON.parse(row.payload_json);
         return {
             ...payload,
-            libraryId: row.id,
+            libraryId: Number(row.id),
         };
     } catch {
         return null;
     }
 }
 
-export function deleteProteinLibraryItem(id) {
-    const result = stmtDeleteProteinLibraryById.run(id);
-    return result.changes > 0;
+export async function deleteProteinLibraryItem(id) {
+    const db = await getPool();
+    const [result] = await db.query('DELETE FROM protein_library WHERE id = ?', [id]);
+    return Number(result.affectedRows || 0) > 0;
 }

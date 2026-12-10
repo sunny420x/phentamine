@@ -9,8 +9,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import ejs from 'ejs';
+import { loadDotEnv } from './env.js';
 import {
-    DB_PATH,
+    initDatabase,
+    getDatabaseStatus,
     listHistory,
     upsertHistory,
     deleteHistoryItem,
@@ -35,7 +37,6 @@ import {
     runBatchMolecularDocking,
 } from './dockingService.js';
 import {
-    loadDotEnv,
     fetchAvailableGeminiModels,
     buildDockingSummaryPrompt,
     generateDockingAISummary,
@@ -66,15 +67,37 @@ export function createApp() {
     app.use('/css', express.static(path.join(__dirname, 'css')));
     app.use('/js', express.static(path.join(__dirname, 'js')));
 
-    // Render index.html via EJS with server-side SQLite history data
-    app.get('/', (req, res) => {
-        const historyItems = listHistory(40);
+    // Render index.html via EJS with server-side database history data
+    app.get('/', async (req, res) => {
+        let historyItems = [];
+        try {
+            historyItems = await listHistory(40);
+        } catch (err) {
+            console.warn('[DB] Failed to preload history on /:', err.message);
+        }
         const initialHistoryJson = JSON.stringify(historyItems).replace(/</g, '\\u003c');
         res.render('index.html', {
             title: 'Phetamine — 3D IUPAC Molecular Viewer',
             historyItems,
             initialHistoryJson,
         });
+    });
+
+    // Health & Database Schema Migration Status
+    app.get('/api/health', async (req, res) => {
+        try {
+            await initDatabase();
+            res.set('Cache-Control', 'no-store');
+            return res.json({
+                ok: true,
+                database: getDatabaseStatus(),
+            });
+        } catch (err) {
+            return res.status(503).json({
+                ok: false,
+                error: err?.message || 'Database unavailable',
+            });
+        }
     });
 
     // --- IUPAC -> SMILES Resolver API ---
@@ -142,7 +165,7 @@ export function createApp() {
 
         try {
             const result = await resolveProteinFromFASTA(fasta, { recordIndex, forceRefresh });
-            try { upsertProteinLibrary(result); } catch { /* non-fatal */ }
+            try { await upsertProteinLibrary(result); } catch { /* non-fatal */ }
             res.set('Cache-Control', 'no-store');
             return res.json(result);
         } catch (err) {
@@ -369,13 +392,13 @@ export function createApp() {
                 result = await resolveProteinFromFASTA(content, { recordIndex: 0 });
             }
 
-            // Automatically persist imported structures into SQLite Library
+            // Automatically persist imported structures into MariaDB/MySQL Library
             try {
                 if (result?.kind === 'protein' && result.seqHash) {
-                    upsertProteinLibrary(result);
+                    await upsertProteinLibrary(result);
                 } else if (result?.kind === 'molecule' && result.smiles) {
                     const info = computeMoleculeInfo(result.molecule);
-                    upsertHistory({
+                    await upsertHistory({
                         smiles: result.smiles,
                         iupacName: result.iupacName || result.name,
                         name: result.name,
@@ -396,15 +419,16 @@ export function createApp() {
         }
     });
 
-    // --- SQLite Library API (Molecules & Proteins Folders) ---
+    // --- Database Library API (Molecules & Proteins Folders) ---
 
-    app.get('/api/library', (req, res) => {
+    app.get('/api/library', async (req, res) => {
         const limit = req.query.limit ?? 100;
+        const [molecules, proteins] = await Promise.all([
+            listHistory(limit),
+            listProteinLibrary(limit),
+        ]);
         res.set('Cache-Control', 'no-store');
-        res.json({
-            molecules: listHistory(limit),
-            proteins: listProteinLibrary(limit),
-        });
+        res.json({ molecules, proteins });
     });
 
     app.get('/api/library/proteins/search', async (req, res) => {
@@ -452,7 +476,7 @@ export function createApp() {
 
             let libraryItem = null;
             try {
-                libraryItem = upsertProteinLibrary(protein);
+                libraryItem = await upsertProteinLibrary(protein);
             } catch {
                 // Non-fatal
             }
@@ -466,13 +490,13 @@ export function createApp() {
         }
     });
 
-    app.get('/api/library/proteins/:id', (req, res) => {
+    app.get('/api/library/proteins/:id', async (req, res) => {
         const id = Number.parseInt(req.params.id, 10);
         if (!Number.isInteger(id) || String(id) !== req.params.id) {
             return res.status(400).json({ error: 'Invalid protein library ID' });
         }
 
-        const protein = getProteinLibraryItem(id);
+        const protein = await getProteinLibraryItem(id);
         if (!protein) {
             return res.status(404).json({ error: 'Protein not found in library' });
         }
@@ -481,13 +505,13 @@ export function createApp() {
         return res.json(protein);
     });
 
-    app.delete('/api/library/proteins/:id', (req, res) => {
+    app.delete('/api/library/proteins/:id', async (req, res) => {
         const id = Number.parseInt(req.params.id, 10);
         if (!Number.isInteger(id) || String(id) !== req.params.id) {
             return res.status(400).json({ error: 'Invalid protein library ID' });
         }
 
-        const deleted = deleteProteinLibraryItem(id);
+        const deleted = await deleteProteinLibraryItem(id);
         if (!deleted) {
             return res.status(404).json({ error: 'Protein not found in library' });
         }
@@ -496,15 +520,16 @@ export function createApp() {
         return res.json({ deleted: true, id });
     });
 
-    // --- Search History REST API (SQLite) ---
+    // --- Search History REST API (MariaDB / MySQL) ---
 
-    app.get('/api/history', (req, res) => {
+    app.get('/api/history', async (req, res) => {
         const limit = req.query.limit ?? 50;
+        const items = await listHistory(limit);
         res.set('Cache-Control', 'no-store');
-        res.json({ items: listHistory(limit) });
+        res.json({ items });
     });
 
-    app.post('/api/history', (req, res) => {
+    app.post('/api/history', async (req, res) => {
         const rawSmiles = typeof req.body?.smiles === 'string' ? req.body.smiles.trim() : '';
         if (!rawSmiles || rawSmiles.length > 2000) {
             return res.status(400).json({ error: 'SMILES is required (1-2000 chars)' });
@@ -528,7 +553,7 @@ export function createApp() {
             }
         }
 
-        const item = upsertHistory({
+        const item = await upsertHistory({
             smiles: rawSmiles,
             iupacName,
             name,
@@ -540,19 +565,19 @@ export function createApp() {
         return res.json({ item });
     });
 
-    app.delete('/api/history', (req, res) => {
-        const deletedCount = clearAllHistory();
+    app.delete('/api/history', async (req, res) => {
+        const deletedCount = await clearAllHistory();
         res.set('Cache-Control', 'no-store');
         res.json({ cleared: true, deletedCount });
     });
 
-    app.delete('/api/history/:id', (req, res) => {
+    app.delete('/api/history/:id', async (req, res) => {
         const id = Number.parseInt(req.params.id, 10);
         if (!Number.isInteger(id) || String(id) !== req.params.id) {
             return res.status(400).json({ error: 'Invalid history ID' });
         }
 
-        const deleted = deleteHistoryItem(id);
+        const deleted = await deleteHistoryItem(id);
         if (!deleted) {
             return res.status(404).json({ error: 'History item not found' });
         }
@@ -561,10 +586,14 @@ export function createApp() {
         return res.json({ deleted: true, id });
     });
 
-    // JSON error handler for malformed payloads
+    // Global API error handler (malformed JSON & unexpected DB errors)
     app.use((err, req, res, next) => {
         if (err?.type === 'entity.parse.failed') {
             return res.status(400).json({ error: 'Invalid JSON payload' });
+        }
+        if (req.path?.startsWith('/api/')) {
+            console.error(`[API Error] ${req.method} ${req.path}:`, err?.message || err);
+            return res.status(500).json({ error: err?.message || 'Internal server error' });
         }
         return next(err);
     });
@@ -575,16 +604,29 @@ export function createApp() {
 const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === __filename;
 if (isMainModule) {
     loadDotEnv();
-    const app = createApp();
     const HOST = (process.env.HOST || '127.0.0.1').trim() || '127.0.0.1';
     const parsedPort = Number.parseInt(process.env.PORT || '', 10);
     const PORT = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 3000;
 
+    try {
+        const { migrations, config } = await initDatabase();
+        const appliedNote = migrations.newlyApplied.length > 0
+            ? `applied ${migrations.newlyApplied.length} new migration(s)`
+            : 'schema up to date';
+        console.log(
+            `[DB] Connected to MariaDB/MySQL ${config.host}:${config.port}/${config.database} (schema v${migrations.latestVersion}, ${appliedNote})`
+        );
+    } catch (err) {
+        console.error('[DB] Failed to initialize MariaDB/MySQL or run migrations:', err?.message || err);
+        process.exit(1);
+    }
+
+    const app = createApp();
     app.listen(PORT, HOST, (err) => {
         if (err) {
             console.error(`Failed to start server on ${HOST}:${PORT}:`, err.message);
             process.exit(1);
         }
-        console.log(`Phetamine Express+EJS server running at http://${HOST}:${PORT} (SQLite DB: ${DB_PATH})`);
+        console.log(`Phetamine Express+EJS server running at http://${HOST}:${PORT}`);
     });
 }

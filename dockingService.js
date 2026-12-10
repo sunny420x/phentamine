@@ -978,7 +978,7 @@ export async function runMolecularDocking({
     } else if (fallbackStructure?.chains?.length) {
         proteinData = extractDockingAtomsFromSchematic(fallbackStructure);
     } else if (seqHash) {
-        const cachedProtein = getProteinCache(seqHash);
+        const cachedProtein = await getProteinCache(seqHash).catch(() => null);
         if (cachedProtein?.structure?.chains?.length) {
             proteinData = extractDockingAtomsFromSchematic(cachedProtein.structure);
         }
@@ -1056,7 +1056,7 @@ export async function runBatchMolecularDocking({
     } else if (fallbackStructure?.chains?.length) {
         proteinData = extractDockingAtomsFromSchematic(fallbackStructure);
     } else if (seqHash) {
-        const cachedProtein = getProteinCache(seqHash);
+        const cachedProtein = await getProteinCache(seqHash).catch(() => null);
         if (cachedProtein?.structure?.chains?.length) {
             proteinData = extractDockingAtomsFromSchematic(cachedProtein.structure);
         }

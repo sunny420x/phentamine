@@ -65,14 +65,19 @@ export async function resolveIUPACToSMILES(rawQuery) {
     const query = (rawQuery || '').trim();
     if (!query) return null;
 
-    // 1. Check SQLite history cache first (instant)
-    const cached = findHistoryByQuery(query);
+    // 1. Check database history cache first (instant)
+    let cached = null;
+    try {
+        cached = await findHistoryByQuery(query);
+    } catch {
+        // Non-fatal cache miss
+    }
     if (cached && cached.smiles) {
         return {
             query,
             smiles: cached.smiles,
             iupacName: cached.iupacName || cached.name || query,
-            source: 'SQLite Cache',
+            source: 'Database Cache',
         };
     }
 
