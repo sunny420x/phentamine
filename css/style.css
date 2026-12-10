@@ -1918,7 +1918,21 @@ html, body {
 .dock-picker-list {
     display: flex;
     flex-wrap: wrap;
+    align-content: flex-start;
     gap: 5px;
+    max-height: 150px;
+    overflow: auto;
+    padding-right: 2px;
+}
+
+.dock-picker-list::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+}
+
+.dock-picker-list::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.25);
+    border-radius: 999px;
 }
 
 .dock-ligand-chip {
