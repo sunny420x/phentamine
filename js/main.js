@@ -53,6 +53,11 @@ const admetRot = document.getElementById('admetRot');
 const admetRo5Badge = document.getElementById('admetRo5Badge');
 const admetMpoBadge = document.getElementById('admetMpoBadge');
 const admetBbbNote = document.getElementById('admetBbbNote');
+const smilesCard = document.getElementById('smilesCard');
+const smilesCardLabel = document.getElementById('smilesCardLabel');
+const smilesCardValue = document.getElementById('smilesCardValue');
+const copyActiveSmilesBtn = document.getElementById('copyActiveSmilesBtn');
+const editActiveSmilesBtn = document.getElementById('editActiveSmilesBtn');
 
 const toggleHydrogenBtn = document.getElementById('toggleHydrogenBtn');
 const proteinColorGroup = document.getElementById('proteinColorGroup');
@@ -250,6 +255,8 @@ function applyStaticTranslations() {
     if (libraryOnlineInput) libraryOnlineInput.placeholder = t('libraryOnlinePlaceholder');
     if (refreshLibraryBtn) refreshLibraryBtn.title = t('libraryRefreshTitle');
     if (focusLigandBtn) focusLigandBtn.title = t('centerLigandTitle');
+    if (editActiveSmilesBtn) editActiveSmilesBtn.title = t('editSmilesTitle');
+    updateSmilesCard();
     if (!isResolving) {
         searchSubmitBtn.innerHTML = `<span>${t('generateBtn')}</span>`;
     }
@@ -380,6 +387,73 @@ function handleResidueHover(res, clientX, clientY) {
     atomTooltip.classList.add('visible');
 }
 
+function getActiveEditableSmilesContext() {
+    if (currentViewKind === 'protein') {
+        const ligSmiles = (activeDockResult?.ligandSmiles || '').trim();
+        if (!ligSmiles) return null;
+        return {
+            kind: 'ligand',
+            smiles: ligSmiles,
+            name: (activeDockResult?.ligandName || '').trim() || ligSmiles,
+        };
+    }
+    const molSmiles = (activeSmiles || '').trim();
+    if (!molSmiles) return null;
+    return {
+        kind: 'molecule',
+        smiles: molSmiles,
+        name: (activeMoleculeMeta?.iupacName || activeMoleculeMeta?.name || '').trim() || molSmiles,
+    };
+}
+
+function updateSmilesCard() {
+    if (!smilesCard) return;
+    const ctx = getActiveEditableSmilesContext();
+    if (!ctx) {
+        smilesCard.style.display = 'none';
+        return;
+    }
+    smilesCard.style.display = 'flex';
+    if (smilesCardLabel) {
+        smilesCardLabel.textContent = ctx.kind === 'ligand' ? t('smilesCardLigand') : t('smilesCardMol');
+    }
+    if (smilesCardValue) {
+        smilesCardValue.textContent = ctx.smiles;
+        smilesCardValue.title = ctx.smiles;
+    }
+}
+
+function openActiveSmilesInDraw() {
+    const ctx = getActiveEditableSmilesContext();
+    if (!ctx) return;
+
+    const backParams = buildCurrentUrlParams();
+    // Ensure pre-edit docked ligand is preserved inside `screen` so returning keeps it in Screening Ranking
+    if (ctx.kind === 'ligand') {
+        const existingScreens = backParams.getAll('screen');
+        const hasOrig = existingScreens.some((tok) => {
+            const pipeIdx = tok.indexOf('|');
+            const s = (pipeIdx >= 0 ? tok.slice(0, pipeIdx) : tok).trim();
+            return s === ctx.smiles;
+        });
+        if (!hasOrig) {
+            const encoded = ctx.name && ctx.name !== ctx.smiles ? `${ctx.smiles}|${ctx.name}` : ctx.smiles;
+            backParams.append('screen', encoded);
+        }
+    }
+
+    const drawParams = new URLSearchParams();
+    drawParams.set('smiles', ctx.smiles);
+    if (ctx.name && ctx.name !== ctx.smiles) {
+        drawParams.set('name', ctx.name);
+    }
+    const backtoStr = backParams.toString();
+    if (backtoStr) {
+        drawParams.set('backto', backtoStr);
+    }
+    window.location.href = `/draw?${drawParams.toString()}`;
+}
+
 function updateLigandControlVisibility() {
     const show = currentViewKind === 'protein' && Boolean(activeDockResult && activeDockResult.poses?.length > 0);
     if (ligandModeDivider) ligandModeDivider.style.display = show ? 'inline-block' : 'none';
@@ -388,6 +462,7 @@ function updateLigandControlVisibility() {
         focusLigandBtn.style.display = show ? 'inline-flex' : 'none';
         syncFocusLigandButton(show ? renderer.isLigandCentered : false);
     }
+    updateSmilesCard();
 }
 
 function setDockModeUI(kind) {
@@ -456,6 +531,7 @@ function updateInfoPanel(molecule, info, { iupacName = null, name = null, source
     }
 
     renderAdmetSection(info.admet);
+    updateSmilesCard();
 }
 
 function renderAdmetSection(admet) {
@@ -3031,10 +3107,8 @@ async function searchByIUPAC(rawQuery, { skipUrlSync = false, replaceUrl = false
 
 // --- URL Query-Param History State (Shareable Links, Reload Persistence & Browser Back/Forward) ---
 
-function syncUrlState({ replace = false } = {}) {
-    if (isRestoringFromUrl || typeof window === 'undefined' || !window.history) return;
-
-    const params = serializeAppStateToParams({
+function buildCurrentUrlParams() {
+    return serializeAppStateToParams({
         view: currentViewKind,
         protein: activeProteinData?.seqHash || null,
         tab: activeProteinTab,
@@ -3052,6 +3126,12 @@ function syncUrlState({ replace = false } = {}) {
         showHydrogens,
         showLabels,
     });
+}
+
+function syncUrlState({ replace = false } = {}) {
+    if (isRestoringFromUrl || typeof window === 'undefined' || !window.history) return;
+
+    const params = buildCurrentUrlParams();
 
     const qs = params.toString();
     const targetSearch = qs ? `?${qs}` : '';
@@ -3238,6 +3318,25 @@ async function restoreStateFromUrl({ isPopState = false } = {}) {
         isRestoringFromUrl = false;
     }
 }
+
+editActiveSmilesBtn?.addEventListener('click', () => {
+    openActiveSmilesInDraw();
+});
+
+copyActiveSmilesBtn?.addEventListener('click', async () => {
+    const ctx = getActiveEditableSmilesContext();
+    if (!ctx?.smiles) return;
+    try {
+        await navigator.clipboard.writeText(ctx.smiles);
+        const origLabel = t('drawCopyBtn');
+        copyActiveSmilesBtn.textContent = t('copiedSmilesShort');
+        setTimeout(() => {
+            if (copyActiveSmilesBtn) copyActiveSmilesBtn.textContent = origLabel;
+        }, 1200);
+    } catch {
+        // Ignore clipboard errors in restricted contexts
+    }
+});
 
 // Event Listeners
 dockToastCloseBtn?.addEventListener('click', hideDockToast);

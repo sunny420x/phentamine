@@ -229,6 +229,24 @@
                     <div id="admetBbbNote" class="admet-note"></div>
                 </div>
             </aside>
+
+            <!-- Active Molecule / Docked Ligand SMILES Card -->
+            <aside id="smilesCard" class="smiles-card glass-panel" aria-label="Active SMILES" style="display: none;">
+                <div class="smiles-card-head">
+                    <span id="smilesCardLabel" class="smiles-card-label" data-i18n="smilesCardMol">Molecule SMILES</span>
+                    <div class="smiles-card-actions">
+                        <button id="copyActiveSmilesBtn" class="smiles-card-btn" type="button" data-i18n="drawCopyBtn" title="Copy SMILES">Copy</button>
+                        <button id="editActiveSmilesBtn" class="smiles-card-btn primary" type="button" title="Edit structure in 2D Draw">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M12 20h9"></path>
+                                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                            </svg>
+                            <span data-i18n="editSmilesBtn">Edit</span>
+                        </button>
+                    </div>
+                </div>
+                <div id="smilesCardValue" class="smiles-card-value">—</div>
+            </aside>
         </div>
 
         <!-- Right Receptor Affinity / Protein Sequence Panel -->

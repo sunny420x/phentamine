@@ -310,6 +310,12 @@ export const TRANSLATIONS = {
         drawSmilesInputPlaceholder: 'Enter SMILES (e.g. c1ccccc1O)...',
         drawLoadSmilesBtn: 'Draw',
         drawInvalidSmiles: 'Invalid SMILES syntax.',
+        drawRedock3dBtn: 'Re-dock & Compare in 3D →',
+        smilesCardMol: 'Molecule SMILES',
+        smilesCardLigand: 'Docked Ligand SMILES',
+        editSmilesBtn: 'Edit',
+        editSmilesTitle: 'Edit structure in 2D Draw',
+        copiedSmilesShort: 'Copied',
     },
 
     th: {
@@ -614,6 +620,12 @@ export const TRANSLATIONS = {
         drawSmilesInputPlaceholder: 'ใส่ SMILES เพื่อวาดทันที (เช่น c1ccccc1O)...',
         drawLoadSmilesBtn: 'วาด',
         drawInvalidSmiles: 'รูปแบบ SMILES ไม่ถูกต้อง',
+        drawRedock3dBtn: 'นำกลับไป Dock & เทียบผลใน 3D →',
+        smilesCardMol: 'SMILES โมเลกุลปัจจุบัน',
+        smilesCardLigand: 'SMILES ลิแกนด์ที่กำลัง Dock',
+        editSmilesBtn: 'แก้ไข',
+        editSmilesTitle: 'แก้ไขโครงสร้างในหน้าวาด 2 มิติ (Draw)',
+        copiedSmilesShort: 'คัดลอกแล้ว',
     },
 };
 

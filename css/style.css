@@ -1069,6 +1069,105 @@ html, body {
     color: var(--text-secondary);
 }
 
+/* Active Molecule / Docked Ligand SMILES Card (below .info-card) */
+.smiles-card {
+    padding: 10px 12px;
+    border-radius: var(--radius-lg);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+.smiles-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.smiles-card-label {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.smiles-card-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+.smiles-card-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--glass-border);
+    background: rgba(15, 23, 42, 0.58);
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.smiles-card-btn svg {
+    width: 11px;
+    height: 11px;
+    flex-shrink: 0;
+}
+
+.smiles-card-btn:hover {
+    color: var(--text-primary);
+    background: rgba(30, 41, 59, 0.8);
+    border-color: var(--glass-border-strong);
+}
+
+.smiles-card-btn.primary {
+    color: #e0f2fe;
+    background: rgba(14, 165, 233, 0.2);
+    border-color: rgba(56, 189, 248, 0.48);
+}
+
+.smiles-card-btn.primary:hover {
+    color: #ffffff;
+    background: rgba(14, 165, 233, 0.36);
+    border-color: rgba(56, 189, 248, 0.78);
+}
+
+.smiles-card-value {
+    padding: 6px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(148, 163, 184, 0.14);
+    background: rgba(7, 11, 20, 0.65);
+    color: #7dd3fc;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.45;
+    word-break: break-all;
+    max-height: 46px;
+    overflow-y: auto;
+    user-select: all;
+}
+
+.smiles-card-value::-webkit-scrollbar {
+    width: 4px;
+}
+
+.smiles-card-value::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.25);
+    border-radius: 999px;
+}
+
 /* Bottom Control Dock */
 .control-dock {
     position: absolute;
@@ -4193,4 +4292,33 @@ html, body {
     background: #0369a1;
     border-color: #0369a1;
     color: #ffffff;
+}
+
+:root[data-theme="light"] .smiles-card-btn {
+    background: rgba(241, 245, 249, 0.92);
+    color: #334155;
+    border-color: rgba(15, 23, 42, 0.14);
+}
+
+:root[data-theme="light"] .smiles-card-btn:hover {
+    background: rgba(226, 232, 240, 0.95);
+    color: #0f172a;
+}
+
+:root[data-theme="light"] .smiles-card-btn.primary {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+}
+
+:root[data-theme="light"] .smiles-card-btn.primary:hover {
+    background: #0369a1;
+    border-color: #0369a1;
+    color: #ffffff;
+}
+
+:root[data-theme="light"] .smiles-card-value {
+    background: #f8fafc;
+    border-color: rgba(15, 23, 42, 0.14);
+    color: #0369a1;
 }

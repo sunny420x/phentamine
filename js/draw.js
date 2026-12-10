@@ -59,6 +59,7 @@ const SUBSCRIPT_DIGITS = ['₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇'
 const canvas = document.getElementById('drawCanvas');
 const ctx = canvas.getContext('2d');
 const drawWorkspace = document.getElementById('drawWorkspace');
+const drawBackBtn = document.querySelector('.draw-back-btn');
 const brandSubtitleEl = document.querySelector('.brand-text span');
 const schemeModeBtn = document.getElementById('schemeModeBtn');
 const smilesQuickForm = document.getElementById('smilesQuickForm');
@@ -136,6 +137,9 @@ let iupacDebounceTimer = null;
 let iupacAbortController = null;
 let smilesQuickDebounceTimer = null;
 let smilesSessionPushedUndo = false;
+let backtoQuery = '';
+let originalEditSmiles = '';
+let originalEditName = '';
 
 // --- Undo / Redo Snapshot Helpers ---
 
@@ -879,9 +883,77 @@ async function saveCurrentMoleculeToLibrary() {
     }
 }
 
+function isReturningToProteinDock() {
+    if (!backtoQuery) return false;
+    try {
+        return new URLSearchParams(backtoQuery).has('protein');
+    } catch {
+        return false;
+    }
+}
+
+function updateOpen3dButtonLabel() {
+    if (!open3dBtn) return;
+    open3dBtn.textContent = isReturningToProteinDock() ? t('drawRedock3dBtn') : t('drawOpen3dBtn');
+}
+
 function openCurrentIn3DStudio() {
     if (!currentSmiles) return;
     const customName = (iupacInput?.value || '').trim() || lastResolvedIupac;
+
+    if (backtoQuery) {
+        const backParams = new URLSearchParams(backtoQuery);
+        if (backParams.has('protein')) {
+            // Preserve existing Screening Ranking entries + ensure BEFORE-edit SMILES & AFTER-edit SMILES are both included
+            const seen = new Set();
+            const mergedScreens = [];
+            const pushScreenEntry = (smi, nm) => {
+                const cleanSmi = String(smi || '').trim();
+                if (!cleanSmi || seen.has(cleanSmi)) return;
+                seen.add(cleanSmi);
+                const cleanName = String(nm || '').trim();
+                mergedScreens.push(cleanName && cleanName !== cleanSmi ? `${cleanSmi}|${cleanName}` : cleanSmi);
+            };
+
+            for (const tok of backParams.getAll('screen')) {
+                const pipeIdx = tok.indexOf('|');
+                const s = (pipeIdx >= 0 ? tok.slice(0, pipeIdx) : tok).trim();
+                const n = (pipeIdx >= 0 ? tok.slice(pipeIdx + 1) : '').trim();
+                pushScreenEntry(s, n);
+            }
+
+            // Guarantee original pre-edit ligand stays in Screening Ranking for direct ΔG comparison
+            const origDock = originalEditSmiles || (backParams.get('dock') || '').trim();
+            if (origDock) {
+                pushScreenEntry(origDock, originalEditName);
+            }
+
+            // Add the newly edited SMILES into Screening Ranking & set it as active `&dock=` so it docks immediately!
+            pushScreenEntry(currentSmiles, customName);
+
+            backParams.delete('screen');
+            for (const entry of mergedScreens.slice(0, 20)) {
+                backParams.append('screen', entry);
+            }
+            backParams.set('dock', currentSmiles);
+            backParams.delete('pose');
+            backParams.delete('tab'); // Land cleanly on Docking tab
+            window.location.href = `/?${backParams.toString()}`;
+            return;
+        }
+
+        // Came from standalone Molecule view: preserve display flags (mode, labels, h) & load edited SMILES
+        backParams.set('smiles', currentSmiles);
+        backParams.delete('mol');
+        if (customName && customName !== currentSmiles) {
+            backParams.set('name', customName);
+        } else {
+            backParams.delete('name');
+        }
+        window.location.href = `/?${backParams.toString()}`;
+        return;
+    }
+
     const params = new URLSearchParams();
     params.set('smiles', currentSmiles);
     if (customName && customName !== currentSmiles) {
@@ -2526,6 +2598,7 @@ function applyTranslations() {
     if (!currentSmiles && iupacStatus) {
         iupacStatus.textContent = t('drawEmptyHint');
     }
+    updateOpen3dButtonLabel();
     draw();
 }
 
@@ -2563,10 +2636,19 @@ function boot() {
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
 
-    // Optional: load molecule from ?smiles=... if user clicked "Draw" while viewing a molecule
+    // Optional: load molecule from ?smiles=... and preserve ?backto=... history state
     const params = new URLSearchParams(window.location.search);
     const initSmiles = (params.get('smiles') || '').trim();
     const initName = (params.get('name') || '').trim();
+    backtoQuery = (params.get('backto') || '').trim().replace(/^\?/, '');
+    originalEditSmiles = initSmiles;
+    originalEditName = initName;
+
+    if (backtoQuery) {
+        if (drawBackBtn) drawBackBtn.href = `/?${backtoQuery}`;
+        updateOpen3dButtonLabel();
+    }
+
     if (initSmiles) {
         try {
             const loaded = smilesTo2DGraph(initSmiles, {
@@ -2586,6 +2668,7 @@ function boot() {
                     lastResolvedIupac = initName;
                 }
                 onGraphChanged();
+                centerGraphOnCanvas();
                 return;
             }
         } catch (err) {
