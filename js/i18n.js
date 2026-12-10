@@ -108,6 +108,16 @@ export const TRANSLATIONS = {
         dockFailed: 'Unable to complete docking',
         batchFailed: 'Batch screening failed',
         preliminaryTag: 'Preliminary',
+        dockToastQueued: 'Queued (#{pos}) · Waiting for slot ({active}/{max})',
+        dockToastPreparing: 'Preparing structures...',
+        dockToastPreparingReceptor: 'Converting receptor to PDBQT...',
+        dockToastPreparingLigand: 'Preparing ligand 3D conformer...',
+        dockToastRunningVina: 'AutoDock Vina searching pocket...',
+        dockToastRunningPrelim: 'Running preliminary docking...',
+        dockToastAnalyzing: 'Analyzing pocket interactions...',
+        dockToastDone: 'Completed in {sec}s',
+        dockToastBatchItem: 'Ligand {idx}/{total}: {name}',
+        dockToastMeta: 'Slots {active}/{max} · CPU {pct}%',
 
         // AI Summary
         geminiModel: 'Gemini Model:',
@@ -329,6 +339,16 @@ export const TRANSLATIONS = {
         dockFailed: 'ไม่สามารถคำนวณ Docking ได้',
         batchFailed: 'การรัน Batch Screening ล้มเหลว',
         preliminaryTag: 'เบื้องต้น',
+        dockToastQueued: 'รอคิวอันดับ #{pos} · ใช้งานอยู่ ({active}/{max})',
+        dockToastPreparing: 'กำลังเตรียมโครงสร้าง...',
+        dockToastPreparingReceptor: 'กำลังแปลงโปรตีนเป็น PDBQT...',
+        dockToastPreparingLigand: 'กำลังเตรียมโครงสร้างลิแกนด์ 3 มิติ...',
+        dockToastRunningVina: 'AutoDock Vina กำลังค้นหาโพรงจับ...',
+        dockToastRunningPrelim: 'กำลังคำนวณ Docking เบื้องต้น...',
+        dockToastAnalyzing: 'กำลังวิเคราะห์อันตรกิริยาในโพรงจับ...',
+        dockToastDone: 'คำนวณเสร็จสิ้นใน {sec} วินาที',
+        dockToastBatchItem: 'สารที่ {idx}/{total}: {name}',
+        dockToastMeta: 'คิว {active}/{max} · CPU {pct}%',
 
         // AI Summary
         geminiModel: 'โมเดล Gemini:',

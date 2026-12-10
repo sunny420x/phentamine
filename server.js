@@ -33,6 +33,9 @@ import {
 } from './proteinService.js';
 import {
     checkDockingTools,
+    getDockQueueStats,
+    getDockJob,
+    enqueueDockJob,
     runMolecularDocking,
     runBatchMolecularDocking,
 } from './dockingService.js';
@@ -195,109 +198,247 @@ export function createApp() {
 
     // --- Hybrid Molecular Docking API (AutoDock Vina or Built-in Preliminary Engine) ---
 
+    // Per-IP sliding-window rate limiter to protect against automated docking spam scripts
+    const dockIpHits = new Map(); // ip -> number[] timestamps (ms)
+    function checkDockRateLimit(req) {
+        const limit = Math.max(1, Math.min(120, Number.parseInt(process.env.DOCK_RATE_LIMIT_PER_MIN || '12', 10) || 12));
+        const windowMs = 60 * 1000;
+        const now = Date.now();
+        const forwarded = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+        const clientIp = forwarded || req.ip || req.socket?.remoteAddress || 'unknown';
+
+        // Periodic cleanup of stale entries
+        if (dockIpHits.size > 500) {
+            for (const [ip, list] of dockIpHits.entries()) {
+                const kept = list.filter((ts) => now - ts < windowMs);
+                if (kept.length === 0) dockIpHits.delete(ip);
+                else dockIpHits.set(ip, kept);
+            }
+        }
+
+        const recent = (dockIpHits.get(clientIp) || []).filter((ts) => now - ts < windowMs);
+        if (recent.length >= limit) {
+            const oldest = recent[0];
+            const retryAfterSec = Math.max(1, Math.ceil((windowMs - (now - oldest)) / 1000));
+            return { allowed: false, retryAfterSec, limit };
+        }
+        recent.push(now);
+        dockIpHits.set(clientIp, recent);
+        return { allowed: true, retryAfterSec: 0, limit };
+    }
+
+    async function prepareSingleDockInput(body) {
+        let smiles = typeof body?.smiles === 'string' ? body.smiles.trim() : '';
+        let ligandName = typeof body?.ligandName === 'string' ? body.ligandName.trim() : null;
+        let resolvedMeta = null;
+
+        if (!smiles && typeof body?.iupacQuery === 'string' && body.iupacQuery.trim()) {
+            const q = body.iupacQuery.trim();
+            const resolved = await resolveIUPACToSMILES(q);
+            if (!resolved) {
+                const err = new Error(`No structure found for IUPAC name "${q}". Please check the spelling.`);
+                err.statusCode = 404;
+                throw err;
+            }
+            smiles = resolved.smiles;
+            ligandName = resolved.iupacName || q;
+            resolvedMeta = resolved;
+        }
+
+        if (!smiles) {
+            const err = new Error('Please select a ligand from history or enter an IUPAC name to dock');
+            err.statusCode = 400;
+            throw err;
+        }
+
+        return {
+            smiles,
+            ligandName,
+            resolvedMeta,
+            seqHash: typeof body?.seqHash === 'string' ? body.seqHash.trim() : null,
+            centerOffset: body?.centerOffset || { x: 0, y: 0, z: 0 },
+            isAlphaFold: Boolean(body?.isAlphaFold),
+            fallbackStructure: body?.fallbackStructure || null,
+        };
+    }
+
+    async function prepareBatchDockInput(body) {
+        const rawItems = Array.isArray(body?.items) ? body.items : [];
+        if (rawItems.length === 0) {
+            const err = new Error('Please provide at least 1 ligand for Batch Virtual Screening');
+            err.statusCode = 400;
+            throw err;
+        }
+        if (rawItems.length > 20) {
+            const err = new Error('Maximum 20 ligands per batch screening run');
+            err.statusCode = 400;
+            throw err;
+        }
+
+        const resolvedLigands = [];
+        const seenSmiles = new Set();
+
+        for (const entry of rawItems) {
+            let smiles = typeof entry?.smiles === 'string' ? entry.smiles.trim() : '';
+            let ligandName = typeof entry?.ligandName === 'string' ? entry.ligandName.trim() : '';
+            const query = typeof entry?.query === 'string' ? entry.query.trim() : '';
+
+            if (!smiles && query) {
+                const resolved = await resolveIUPACToSMILES(query);
+                if (resolved?.smiles) {
+                    smiles = resolved.smiles;
+                    ligandName = ligandName || resolved.iupacName || query;
+                } else {
+                    smiles = query;
+                    ligandName = ligandName || query;
+                }
+            }
+
+            if (!smiles || seenSmiles.has(smiles)) continue;
+            seenSmiles.add(smiles);
+            resolvedLigands.push({ smiles, ligandName: ligandName || smiles, originalQuery: query || ligandName });
+        }
+
+        if (resolvedLigands.length === 0) {
+            const err = new Error('No valid ligands found in batch input');
+            err.statusCode = 400;
+            throw err;
+        }
+
+        return {
+            ligands: resolvedLigands,
+            seqHash: typeof body?.seqHash === 'string' ? body.seqHash.trim() : null,
+            centerOffset: body?.centerOffset || { x: 0, y: 0, z: 0 },
+            isAlphaFold: Boolean(body?.isAlphaFold),
+            fallbackStructure: body?.fallbackStructure || null,
+        };
+    }
+
     app.get('/api/dock/status', async (req, res) => {
         const status = await checkDockingTools();
-        res.json(status);
+        res.set('Cache-Control', 'no-store');
+        res.json({
+            ...status,
+            queue: getDockQueueStats(),
+        });
+    });
+
+    app.post('/api/dock/jobs', async (req, res) => {
+        const rl = checkDockRateLimit(req);
+        if (!rl.allowed) {
+            res.set('Retry-After', String(rl.retryAfterSec));
+            return res.status(429).json({
+                error: `Too many docking requests (limit ${rl.limit}/min). Please wait ${rl.retryAfterSec}s.`,
+                code: 'RATE_LIMITED',
+                retryAfterSec: rl.retryAfterSec,
+            });
+        }
+
+        try {
+            const isBatch = req.body?.kind === 'batch' || Array.isArray(req.body?.items);
+            if (isBatch) {
+                const prepared = await prepareBatchDockInput(req.body);
+                const { snapshot } = enqueueDockJob({
+                    kind: 'batch',
+                    ligandName: `${prepared.ligands.length} ligands`,
+                    totalCount: prepared.ligands.length,
+                    executor: (onProgress) => runBatchMolecularDocking({ ...prepared, onProgress }),
+                });
+                res.set('Cache-Control', 'no-store');
+                return res.status(202).json(snapshot);
+            }
+
+            const prepared = await prepareSingleDockInput(req.body);
+            const { snapshot } = enqueueDockJob({
+                kind: 'single',
+                ligandName: prepared.ligandName || prepared.smiles,
+                totalCount: 1,
+                executor: async (onProgress) => {
+                    const result = await runMolecularDocking({ ...prepared, onProgress });
+                    return { ...result, resolvedMeta: prepared.resolvedMeta };
+                },
+            });
+            res.set('Cache-Control', 'no-store');
+            return res.status(202).json(snapshot);
+        } catch (err) {
+            const code = err?.statusCode || 400;
+            return res.status(code).json({
+                error: err?.message || 'Unable to start molecular docking job',
+                code: err?.code,
+            });
+        }
+    });
+
+    app.get('/api/dock/jobs/:jobId', (req, res) => {
+        const jobId = String(req.params.jobId || '').trim();
+        if (!/^[a-f0-9]{8,40}$/i.test(jobId)) {
+            return res.status(400).json({ error: 'Invalid docking job ID' });
+        }
+        const snapshot = getDockJob(jobId);
+        if (!snapshot) {
+            return res.status(404).json({ error: 'Docking job not found or expired' });
+        }
+        res.set('Cache-Control', 'no-store');
+        return res.json(snapshot);
     });
 
     app.post('/api/dock', async (req, res) => {
-        try {
-            let smiles = typeof req.body?.smiles === 'string' ? req.body.smiles.trim() : '';
-            let ligandName = typeof req.body?.ligandName === 'string' ? req.body.ligandName.trim() : null;
-            let resolvedMeta = null;
-
-            if (!smiles && typeof req.body?.iupacQuery === 'string' && req.body.iupacQuery.trim()) {
-                const q = req.body.iupacQuery.trim();
-                const resolved = await resolveIUPACToSMILES(q);
-                if (!resolved) {
-                    return res.status(404).json({
-                        error: `No structure found for IUPAC name "${q}". Please check the spelling.`,
-                    });
-                }
-                smiles = resolved.smiles;
-                ligandName = resolved.iupacName || q;
-                resolvedMeta = resolved;
-            }
-
-            if (!smiles) {
-                return res.status(400).json({ error: 'Please select a ligand from history or enter an IUPAC name to dock' });
-            }
-
-            const result = await runMolecularDocking({
-                smiles,
-                ligandName,
-                seqHash: typeof req.body?.seqHash === 'string' ? req.body.seqHash.trim() : null,
-                centerOffset: req.body?.centerOffset || { x: 0, y: 0, z: 0 },
-                isAlphaFold: Boolean(req.body?.isAlphaFold),
-                fallbackStructure: req.body?.fallbackStructure || null,
+        const rl = checkDockRateLimit(req);
+        if (!rl.allowed) {
+            res.set('Retry-After', String(rl.retryAfterSec));
+            return res.status(429).json({
+                error: `Too many docking requests (limit ${rl.limit}/min). Please wait ${rl.retryAfterSec}s.`,
+                code: 'RATE_LIMITED',
             });
-
+        }
+        try {
+            const prepared = await prepareSingleDockInput(req.body);
+            const { donePromise } = enqueueDockJob({
+                kind: 'single',
+                ligandName: prepared.ligandName || prepared.smiles,
+                totalCount: 1,
+                executor: async (onProgress) => {
+                    const result = await runMolecularDocking({ ...prepared, onProgress });
+                    return { ...result, resolvedMeta: prepared.resolvedMeta };
+                },
+            });
+            const result = await donePromise;
             res.set('Cache-Control', 'no-store');
-            return res.json({ ...result, resolvedMeta });
+            return res.json(result);
         } catch (err) {
-            return res.status(400).json({
+            const code = err?.statusCode || 400;
+            return res.status(code).json({
                 error: err?.message || 'Unable to run molecular docking',
+                code: err?.code,
             });
         }
     });
 
     app.post('/api/dock/batch', async (req, res) => {
+        const rl = checkDockRateLimit(req);
+        if (!rl.allowed) {
+            res.set('Retry-After', String(rl.retryAfterSec));
+            return res.status(429).json({
+                error: `Too many docking requests (limit ${rl.limit}/min). Please wait ${rl.retryAfterSec}s.`,
+                code: 'RATE_LIMITED',
+            });
+        }
         try {
-            const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
-            if (rawItems.length === 0) {
-                return res.status(400).json({ error: 'Please provide at least 1 ligand for Batch Virtual Screening' });
-            }
-            if (rawItems.length > 20) {
-                return res.status(400).json({ error: 'Maximum 20 ligands per batch screening run' });
-            }
-
-            const resolvedLigands = [];
-            const resolveErrors = [];
-            const seenSmiles = new Set();
-
-            for (const entry of rawItems) {
-                let smiles = typeof entry?.smiles === 'string' ? entry.smiles.trim() : '';
-                let ligandName = typeof entry?.ligandName === 'string' ? entry.ligandName.trim() : '';
-                const query = typeof entry?.query === 'string' ? entry.query.trim() : '';
-
-                if (!smiles && query) {
-                    const resolved = await resolveIUPACToSMILES(query);
-                    if (resolved?.smiles) {
-                        smiles = resolved.smiles;
-                        ligandName = ligandName || resolved.iupacName || query;
-                    } else {
-                        // Allow direct SMILES fallback in batch list if user typed SMILES directly
-                        smiles = query;
-                        ligandName = ligandName || query;
-                    }
-                }
-
-                if (!smiles) continue;
-                if (seenSmiles.has(smiles)) continue;
-                seenSmiles.add(smiles);
-                resolvedLigands.push({ smiles, ligandName: ligandName || smiles, originalQuery: query || ligandName });
-            }
-
-            if (resolvedLigands.length === 0) {
-                return res.status(400).json({ error: 'No valid ligands found in batch input' });
-            }
-
-            const batchRes = await runBatchMolecularDocking({
-                ligands: resolvedLigands,
-                seqHash: typeof req.body?.seqHash === 'string' ? req.body.seqHash.trim() : null,
-                centerOffset: req.body?.centerOffset || { x: 0, y: 0, z: 0 },
-                isAlphaFold: Boolean(req.body?.isAlphaFold),
-                fallbackStructure: req.body?.fallbackStructure || null,
+            const prepared = await prepareBatchDockInput(req.body);
+            const { donePromise } = enqueueDockJob({
+                kind: 'batch',
+                ligandName: `${prepared.ligands.length} ligands`,
+                totalCount: prepared.ligands.length,
+                executor: (onProgress) => runBatchMolecularDocking({ ...prepared, onProgress }),
             });
-
+            const batchRes = await donePromise;
             res.set('Cache-Control', 'no-store');
-            return res.json({
-                ...batchRes,
-                errors: [...resolveErrors, ...(batchRes.errors || [])],
-            });
+            return res.json(batchRes);
         } catch (err) {
-            return res.status(400).json({
+            const code = err?.statusCode || 400;
+            return res.status(code).json({
                 error: err?.message || 'Unable to complete batch virtual screening',
+                code: err?.code,
             });
         }
     });

@@ -57,6 +57,16 @@ const tooltipName = document.getElementById('tooltipName');
 const tooltipSub = document.getElementById('tooltipSub');
 const tooltipMeta = document.getElementById('tooltipMeta');
 
+// Right-Corner Docking / Vina Progress Toast elements
+const dockToast = document.getElementById('dockToast');
+const dockToastDot = document.getElementById('dockToastDot');
+const dockToastTitle = document.getElementById('dockToastTitle');
+const dockToastPercent = document.getElementById('dockToastPercent');
+const dockToastFill = document.getElementById('dockToastFill');
+const dockToastStage = document.getElementById('dockToastStage');
+const dockToastMeta = document.getElementById('dockToastMeta');
+const dockToastCloseBtn = document.getElementById('dockToastCloseBtn');
+
 // Receptor Affinity / Protein Sequence Panel elements
 const receptorPanel = document.getElementById('receptorPanel');
 const rightPanelTitle = document.getElementById('rightPanelTitle');
@@ -140,6 +150,7 @@ let activeDockResult = null;
 let activeDockPoseIdx = 0;
 let isDocking = false;
 let activeDockNotice = null; // { text, isError }
+let dockToastHideTimer = null;
 let batchInputExpanded = false;
 let batchInputDraft = '';
 let screeningResults = []; // Ranked array of dock results compared on current protein
@@ -1156,16 +1167,171 @@ function renderProteinDockingTab(protein) {
     rightPanelFooter.innerHTML = `<span class="dock-tag-hbond">${t('dockFooterHbond')}</span><span class="dock-tag-salt">${t('dockFooterSalt')}</span><span class="dock-tag-hydro">${t('dockFooterHydro')}</span>`;
 }
 
+function hideDockToast() {
+    if (dockToastHideTimer) {
+        clearTimeout(dockToastHideTimer);
+        dockToastHideTimer = null;
+    }
+    if (!dockToast) return;
+    dockToast.classList.remove('visible');
+    dockToast.setAttribute('aria-hidden', 'true');
+}
+
+function showDockToast({ state = 'running', title = 'AutoDock Vina', progress = 0, stageText = '', metaText = '', autoHideMs = 0 }) {
+    if (!dockToast) return;
+    if (dockToastHideTimer) {
+        clearTimeout(dockToastHideTimer);
+        dockToastHideTimer = null;
+    }
+    const clampedPct = Math.max(0, Math.min(100, Math.round(Number(progress) || 0)));
+    dockToast.classList.remove('state-queued', 'state-running', 'state-completed', 'state-failed');
+    dockToast.classList.add(`state-${state}`, 'visible');
+    dockToast.setAttribute('aria-hidden', 'false');
+
+    if (dockToastDot) dockToastDot.className = `dock-toast-dot ${state}`;
+    if (dockToastTitle) dockToastTitle.textContent = title;
+    if (dockToastPercent) dockToastPercent.textContent = state === 'failed' ? '!' : `${clampedPct}%`;
+    if (dockToastFill) dockToastFill.style.width = `${state === 'failed' ? 100 : clampedPct}%`;
+    if (dockToastStage) dockToastStage.textContent = stageText;
+    if (dockToastMeta) dockToastMeta.textContent = metaText;
+
+    if (autoHideMs > 0) {
+        dockToastHideTimer = setTimeout(() => {
+            hideDockToast();
+        }, autoHideMs);
+    }
+}
+
+function formatDockStageText(job) {
+    if (job.status === 'queued') {
+        return t('dockToastQueued', {
+            pos: job.queuePosition || 1,
+            active: job.activeCount ?? 0,
+            max: job.maxConcurrent ?? 3,
+        });
+    }
+    if (job.status === 'completed') {
+        const sec = ((job.elapsedMs || 0) / 1000).toFixed(1);
+        return t('dockToastDone', { sec });
+    }
+    if (job.status === 'failed') {
+        return job.error || t('dockFailed');
+    }
+
+    if (job.kind === 'batch' && job.totalCount > 1 && job.currentLigand) {
+        return t('dockToastBatchItem', {
+            idx: job.currentIndex || 1,
+            total: job.totalCount,
+            name: job.currentLigand,
+        });
+    }
+
+    switch (job.stage) {
+        case 'preparing_receptor': return t('dockToastPreparingReceptor');
+        case 'preparing_ligand': return t('dockToastPreparingLigand');
+        case 'running_vina': return t('dockToastRunningVina');
+        case 'running_preliminary': return t('dockToastRunningPrelim');
+        case 'analyzing_interactions': return t('dockToastAnalyzing');
+        default: return t('dockToastPreparing');
+    }
+}
+
+function updateDockToastFromJob(job) {
+    const engineLabel = job.engine === 'AutoDock Vina' ? 'AutoDock Vina' : 'Docking';
+    const title = job.kind === 'batch'
+        ? `${engineLabel} · ${job.currentIndex || 1}/${job.totalCount || 1}`
+        : `${engineLabel}${job.ligandName ? ` · ${job.ligandName}` : ''}`;
+    const metaText = job.maxConcurrent
+        ? t('dockToastMeta', {
+            active: job.activeCount ?? 1,
+            max: job.maxConcurrent,
+            pct: job.vinaCpuPercent ?? 50,
+        })
+        : '';
+
+    const autoHideMs = job.status === 'completed' ? 4500 : (job.status === 'failed' ? 6500 : 0);
+    showDockToast({
+        state: job.status || 'running',
+        title,
+        progress: job.progress ?? 0,
+        stageText: formatDockStageText(job),
+        metaText,
+        autoHideMs,
+    });
+}
+
+async function submitAndPollDockJob(payload, fallbackTitle) {
+    showDockToast({
+        state: 'running',
+        title: fallbackTitle || 'AutoDock Vina',
+        progress: 2,
+        stageText: t('dockToastPreparing'),
+        metaText: '',
+    });
+
+    const startRes = await fetch('/api/dock/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    });
+    const startJob = await startRes.json().catch(() => ({}));
+    if (!startRes.ok) {
+        const errMsg = startJob.error || `HTTP ${startRes.status}`;
+        showDockToast({
+            state: 'failed',
+            title: fallbackTitle || 'Docking',
+            progress: 100,
+            stageText: errMsg,
+            metaText: startRes.status === 429 ? '429' : '',
+            autoHideMs: 6500,
+        });
+        throw new Error(errMsg);
+    }
+
+    updateDockToastFromJob(startJob);
+    if (startJob.status === 'completed') return startJob.result;
+    if (startJob.status === 'failed') throw new Error(startJob.error || t('dockFailed'));
+
+    const jobId = startJob.jobId;
+    while (true) {
+        await new Promise((r) => setTimeout(r, 350));
+        const pollRes = await fetch(`/api/dock/jobs/${encodeURIComponent(jobId)}`, { cache: 'no-store' });
+        const job = await pollRes.json().catch(() => ({}));
+        if (!pollRes.ok) {
+            const errMsg = job.error || `HTTP ${pollRes.status}`;
+            showDockToast({
+                state: 'failed',
+                title: fallbackTitle || 'Docking',
+                progress: 100,
+                stageText: errMsg,
+                autoHideMs: 6500,
+            });
+            throw new Error(errMsg);
+        }
+
+        updateDockToastFromJob(job);
+
+        if (job.status === 'completed') {
+            return job.result;
+        }
+        if (job.status === 'failed') {
+            throw new Error(job.error || t('dockFailed'));
+        }
+    }
+}
+
 async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName = null }) {
     if (!activeProteinData || isDocking) return;
 
     isDocking = true;
     activeDockNotice = null;
-    setReceptorStatus(t('runningDocking', { name: ligandName || iupacQuery || smiles }));
+    const displayLabel = ligandName || iupacQuery || smiles;
+    setReceptorStatus(t('runningDocking', { name: displayLabel }));
     renderProteinDockingTab(activeProteinData);
 
     try {
         const body = {
+            kind: 'single',
             smiles,
             iupacQuery,
             ligandName,
@@ -1175,20 +1341,9 @@ async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName 
             fallbackStructure: activeProteinData.structure || null,
         };
 
-        const res = await fetch('/api/dock', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (res.status === 404 && !data.error) {
-            throw new Error('Route /api/dock/summary not found — please restart npm start (or run npm run dev) to load the latest Express routes.');
-        }
-        if (!res.ok) {
-            throw new Error(data.error || `HTTP ${res.status}`);
-        }
+        const data = await submitAndPollDockJob(body, `Docking · ${displayLabel}`);
 
-        // If user searched a brand new IUPAC ligand inside Docking tab, save it to SQLite history too!
+        // If user searched a brand new IUPAC ligand inside Docking tab, save it to database history too!
         if (iupacQuery && data.ligandSmiles) {
             try {
                 const parsed = parseSMILES(data.ligandSmiles);
@@ -1214,7 +1369,7 @@ async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName 
         }
         setReceptorStatus(null);
     } catch (err) {
-        activeDockNotice = { text: err.message || 'Unable to complete docking', isError: true };
+        activeDockNotice = { text: err.message || t('dockFailed'), isError: true };
         setReceptorStatus(activeDockNotice.text, { isError: true });
     } finally {
         isDocking = false;
@@ -1345,24 +1500,20 @@ async function runBatchScreeningRequest(rawText) {
     renderProteinDockingTab(activeProteinData);
 
     try {
-        const res = await fetch('/api/dock/batch', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
+        const data = await submitAndPollDockJob(
+            {
+                kind: 'batch',
                 items,
                 seqHash: activeProteinData.seqHash,
                 centerOffset: activeProteinData.structure?.centerOffset || { x: 0, y: 0, z: 0 },
                 isAlphaFold: Boolean(activeProteinData.structure?.hasPlddt),
                 fallbackStructure: activeProteinData.structure || null,
-            }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-            throw new Error(data.error || `HTTP ${res.status}`);
-        }
+            },
+            `${t('batchTitle')} (${items.length})`
+        );
 
-        if (!data.results || data.results.length === 0) {
-            throw new Error('None of the provided ligands could be docked. Please check the names or SMILES.');
+        if (!data?.results || data.results.length === 0) {
+            throw new Error(t('batchNoneErr'));
         }
 
         // Merge all batch results into the ranked comparison leaderboard
@@ -2708,6 +2859,7 @@ async function searchByIUPAC(rawQuery) {
 }
 
 // Event Listeners
+dockToastCloseBtn?.addEventListener('click', hideDockToast);
 searchForm.addEventListener('submit', (e) => {
     e.preventDefault();
     searchByIUPAC(iupacInput.value);

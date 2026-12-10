@@ -401,6 +401,27 @@
             </div>
         </div>
 
+        <!-- Right-Corner Docking / AutoDock Vina Progress Toast -->
+        <div id="dockToast" class="dock-toast glass-panel" role="status" aria-live="polite" aria-hidden="true">
+            <div class="dock-toast-head">
+                <div class="dock-toast-title-wrap">
+                    <span id="dockToastDot" class="dock-toast-dot running" aria-hidden="true"></span>
+                    <span id="dockToastTitle" class="dock-toast-title">AutoDock Vina</span>
+                </div>
+                <div class="dock-toast-right">
+                    <span id="dockToastPercent" class="dock-toast-percent">0%</span>
+                    <button id="dockToastCloseBtn" class="dock-toast-close" type="button" aria-label="Dismiss notification">×</button>
+                </div>
+            </div>
+            <div class="dock-toast-track" aria-hidden="true">
+                <div id="dockToastFill" class="dock-toast-fill" style="width: 0%;"></div>
+            </div>
+            <div class="dock-toast-foot">
+                <span id="dockToastStage" class="dock-toast-stage">Preparing...</span>
+                <span id="dockToastMeta" class="dock-toast-meta"></span>
+            </div>
+        </div>
+
         <!-- Hover Atom / Residue Tooltip -->
         <div id="atomTooltip" class="atom-tooltip glass-panel" role="status" aria-live="polite">
             <div class="tooltip-head">

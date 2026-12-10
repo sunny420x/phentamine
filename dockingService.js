@@ -9,11 +9,13 @@
  *   4. Detailed non-covalent interaction analysis (H-bonds, salt bridges, hydrophobic contacts, pocket residues)
  */
 
-import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
+import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { loadDotEnv } from './env.js';
 import { getElementData } from './js/chemistry.js';
 import { parseSMILES } from './js/smilesParser.js';
 import { generate3DCoordinates } from './js/layout3d.js';
@@ -21,6 +23,193 @@ import { PDB_CACHE_DIR, AMINO_ACIDS } from './proteinService.js';
 import { getProteinCache } from './db.js';
 
 const execFileAsync = promisify(execFile);
+
+function clampInt(val, fallback, min, max) {
+    const n = Number.parseInt(String(val ?? ''), 10);
+    if (!Number.isInteger(n)) return fallback;
+    return Math.max(min, Math.min(max, n));
+}
+
+export function getDockingConfig() {
+    loadDotEnv();
+    return {
+        vinaCpu: clampInt(process.env.VINA_CPU, 1, 1, 16),
+        vinaCpuPercent: clampInt(process.env.VINA_CPU_PERCENT, 50, 10, 100),
+        vinaNice: clampInt(process.env.VINA_NICE, 15, 0, 19),
+        exhaustiveness: clampInt(process.env.VINA_EXHAUSTIVENESS, 8, 1, 16),
+        batchExhaustiveness: clampInt(process.env.VINA_BATCH_EXHAUSTIVENESS, 4, 1, 16),
+        maxConcurrent: clampInt(process.env.VINA_MAX_CONCURRENT, 3, 1, 8),
+        maxQueue: clampInt(process.env.DOCK_MAX_QUEUE, 12, 1, 50),
+        vinaTimeoutMs: clampInt(process.env.VINA_TIMEOUT_MS, 180000, 15000, 600000),
+    };
+}
+
+// --- Bounded Production Docking Queue & Job Progress Registry ---
+
+const JOB_TTL_MS = 10 * 60 * 1000;
+const dockJobs = new Map(); // jobId -> jobRecord
+const pendingQueue = []; // [{ job, executor, resolveWait, rejectWait }]
+let activeJobCount = 0;
+
+function cleanupExpiredJobs() {
+    const now = Date.now();
+    for (const [id, job] of dockJobs.entries()) {
+        if ((job.status === 'completed' || job.status === 'failed') && now - job.updatedAt > JOB_TTL_MS) {
+            dockJobs.delete(id);
+        }
+    }
+}
+
+export function getDockQueueStats() {
+    const cfg = getDockingConfig();
+    return {
+        activeCount: activeJobCount,
+        queuedCount: pendingQueue.length,
+        maxConcurrent: cfg.maxConcurrent,
+        maxQueue: cfg.maxQueue,
+        vinaCpu: cfg.vinaCpu,
+        vinaCpuPercent: cfg.vinaCpuPercent,
+    };
+}
+
+function snapshotJob(job) {
+    if (!job) return null;
+    const cfg = getDockingConfig();
+    const queueIdx = pendingQueue.findIndex((entry) => entry.job.jobId === job.jobId);
+    return {
+        jobId: job.jobId,
+        kind: job.kind,
+        status: job.status,
+        progress: job.progress,
+        stage: job.stage,
+        engine: job.engine,
+        ligandName: job.ligandName,
+        currentLigand: job.currentLigand,
+        currentIndex: job.currentIndex,
+        totalCount: job.totalCount,
+        queuePosition: queueIdx >= 0 ? queueIdx + 1 : 0,
+        activeCount: activeJobCount,
+        queuedCount: pendingQueue.length,
+        maxConcurrent: cfg.maxConcurrent,
+        vinaCpu: cfg.vinaCpu,
+        vinaCpuPercent: cfg.vinaCpuPercent,
+        elapsedMs: (job.finishedAt || Date.now()) - job.createdAt,
+        result: job.status === 'completed' ? job.result : undefined,
+        error: job.status === 'failed' ? job.error : undefined,
+    };
+}
+
+export function getDockJob(jobId) {
+    cleanupExpiredJobs();
+    const job = dockJobs.get(jobId);
+    return snapshotJob(job);
+}
+
+function pumpDockQueue() {
+    const cfg = getDockingConfig();
+    while (activeJobCount < cfg.maxConcurrent && pendingQueue.length > 0) {
+        const next = pendingQueue.shift();
+        const { job, executor, resolveWait, rejectWait } = next;
+        activeJobCount += 1;
+        job.status = 'running';
+        job.stage = 'preparing';
+        job.progress = Math.max(job.progress, 2);
+        job.updatedAt = Date.now();
+
+        const updateProgress = (patch = {}) => {
+            if (typeof patch.progress === 'number' && Number.isFinite(patch.progress)) {
+                job.progress = Math.max(0, Math.min(100, Math.round(patch.progress)));
+            }
+            if (patch.stage) job.stage = patch.stage;
+            if (patch.engine) job.engine = patch.engine;
+            if (patch.currentLigand !== undefined) job.currentLigand = patch.currentLigand;
+            if (typeof patch.currentIndex === 'number') job.currentIndex = patch.currentIndex;
+            if (typeof patch.totalCount === 'number') job.totalCount = patch.totalCount;
+            job.updatedAt = Date.now();
+        };
+
+        Promise.resolve()
+            .then(() => executor(updateProgress))
+            .then((result) => {
+                job.status = 'completed';
+                job.progress = 100;
+                job.stage = 'completed';
+                if (result?.engine) job.engine = result.engine;
+                job.result = result;
+                job.finishedAt = Date.now();
+                job.updatedAt = job.finishedAt;
+                resolveWait(result);
+            })
+            .catch((err) => {
+                job.status = 'failed';
+                job.stage = 'failed';
+                job.error = err?.message || 'Unable to complete docking';
+                job.finishedAt = Date.now();
+                job.updatedAt = job.finishedAt;
+                rejectWait(err);
+            })
+            .finally(() => {
+                activeJobCount = Math.max(0, activeJobCount - 1);
+                pumpDockQueue();
+            });
+    }
+}
+
+/**
+ * Enqueues a docking job respecting max concurrent workers (default 3) and max queue size.
+ * Rejects immediately with statusCode 429 if queue is full.
+ */
+export function enqueueDockJob({ kind = 'single', ligandName = '', totalCount = 1, executor }) {
+    cleanupExpiredJobs();
+    const cfg = getDockingConfig();
+
+    if (activeJobCount >= cfg.maxConcurrent && pendingQueue.length >= cfg.maxQueue) {
+        const err = new Error(
+            `Docking queue is full (${activeJobCount}/${cfg.maxConcurrent} running, ${pendingQueue.length} waiting). Please retry in a moment.`
+        );
+        err.statusCode = 429;
+        err.code = 'QUEUE_FULL';
+        throw err;
+    }
+
+    const jobId = crypto.randomBytes(10).toString('hex');
+    const now = Date.now();
+    const job = {
+        jobId,
+        kind,
+        status: 'queued',
+        progress: 0,
+        stage: 'queued',
+        engine: cachedToolsCheck?.engineName || null,
+        ligandName: ligandName || '',
+        currentLigand: ligandName || '',
+        currentIndex: 1,
+        totalCount: Math.max(1, totalCount || 1),
+        result: null,
+        error: null,
+        createdAt: now,
+        updatedAt: now,
+        finishedAt: null,
+    };
+    dockJobs.set(jobId, job);
+
+    let resolveWait;
+    let rejectWait;
+    const donePromise = new Promise((res, rej) => {
+        resolveWait = res;
+        rejectWait = rej;
+    });
+    // Prevent unhandledRejection when callers poll getDockJob() instead of awaiting donePromise
+    donePromise.catch(() => {});
+
+    pendingQueue.push({ job, executor, resolveWait, rejectWait });
+    pumpDockQueue();
+
+    return {
+        snapshot: snapshotJob(job),
+        donePromise,
+    };
+}
 
 const IGNORED_HETATMS = new Set([
     'HOH', 'WAT', 'DOD', 'NA', 'CL', 'K', 'MG', 'CA', 'ZN', 'FE', 'MN', 'CU',
@@ -49,11 +238,18 @@ export async function checkDockingTools() {
     };
 
     const [hasVina, hasObabel] = await Promise.all([hasBin('vina'), hasBin('obabel')]);
+    const cfg = getDockingConfig();
     cachedToolsCheck = {
         hasVina,
         hasObabel,
         vinaReady: hasVina && hasObabel,
         engineName: hasVina && hasObabel ? 'AutoDock Vina' : 'Heuristic Docking (Preliminary)',
+        limits: {
+            maxConcurrent: cfg.maxConcurrent,
+            maxQueue: cfg.maxQueue,
+            vinaCpu: cfg.vinaCpu,
+            vinaCpuPercent: cfg.vinaCpuPercent,
+        },
     };
     return cachedToolsCheck;
 }
@@ -902,25 +1098,208 @@ function parseVinaOutputPdbqt(pdbqtText, ligand, centerOffset, pocketGrid) {
     return poses;
 }
 
-async function runAutoDockVina(pdbPath, ligand, pocket, centerOffset, allProteinAtoms) {
+async function ensureReceptorPdbqt(pdbPath, seqHash, tmpDir) {
+    if (seqHash) {
+        const cachedPdbqt = path.join(PDB_CACHE_DIR, `${seqHash}.pdbqt`);
+        if (fs.existsSync(cachedPdbqt) && fs.statSync(cachedPdbqt).size > 0) {
+            return cachedPdbqt;
+        }
+        const tempOut = path.join(tmpDir, 'receptor.pdbqt');
+        await execFileAsync('obabel', ['-ipdb', pdbPath, '-opdbqt', '-O', tempOut, '-xr'], { timeout: 25000 });
+        try {
+            fs.copyFileSync(tempOut, cachedPdbqt);
+            return cachedPdbqt;
+        } catch {
+            return tempOut;
+        }
+    }
+    const tempOut = path.join(tmpDir, 'receptor.pdbqt');
+    await execFileAsync('obabel', ['-ipdb', pdbPath, '-opdbqt', '-O', tempOut, '-xr'], { timeout: 25000 });
+    return tempOut;
+}
+
+/**
+ * Spawns AutoDock Vina with:
+ * - `--cpu <VINA_CPU>` thread cap
+ * - Low OS scheduling priority (`os.setPriority(pid, VINA_NICE)`)
+ * - Pure-Node POSIX SIGSTOP/SIGCONT duty-cycle CPU% limiter (`VINA_CPU_PERCENT < 100`)
+ * - Real-time stdout progress parser (parses Vina's 51-star progress bar -> 0..100%)
+ */
+function spawnVinaWithProgress(args, { cfg, onPercent }) {
+    return new Promise((resolve, reject) => {
+        const child = spawn('vina', args, {
+            stdio: ['ignore', 'pipe', 'pipe'],
+        });
+
+        // Lower OS priority so other PM2 apps, MariaDB, and Nginx always preempt Vina
+        if (child.pid && cfg.vinaNice > 0) {
+            try {
+                os.setPriority(child.pid, cfg.vinaNice);
+            } catch {
+                // Non-fatal if OS disallows renice
+            }
+        }
+
+        // Duty-cycle CPU% throttle (e.g. 50% -> 100ms run / 100ms SIGSTOP) on Linux/macOS
+        let throttleTimer = null;
+        let isPaused = false;
+        let finished = false;
+        const canThrottle = process.platform !== 'win32' && cfg.vinaCpuPercent < 100 && child.pid;
+        if (canThrottle) {
+            const cycleMs = 200;
+            const runMs = Math.max(20, Math.round((cycleMs * cfg.vinaCpuPercent) / 100));
+            const pauseMs = Math.max(20, cycleMs - runMs);
+
+            const scheduleNext = () => {
+                if (finished) return;
+                throttleTimer = setTimeout(() => {
+                    if (finished) return;
+                    try {
+                        if (!isPaused) {
+                            child.kill('SIGSTOP');
+                            isPaused = true;
+                        }
+                    } catch {
+                        return;
+                    }
+                    throttleTimer = setTimeout(() => {
+                        if (finished) return;
+                        try {
+                            if (isPaused) {
+                                child.kill('SIGCONT');
+                                isPaused = false;
+                            }
+                        } catch {
+                            return;
+                        }
+                        scheduleNext();
+                    }, pauseMs);
+                }, runMs);
+            };
+            scheduleNext();
+        }
+
+        const resumeIfPaused = () => {
+            if (isPaused) {
+                try {
+                    child.kill('SIGCONT');
+                } catch {
+                    // Process already exited
+                }
+                isPaused = false;
+            }
+        };
+
+        const cleanupTimers = () => {
+            finished = true;
+            if (throttleTimer) {
+                clearTimeout(throttleTimer);
+                throttleTimer = null;
+            }
+            if (timeoutHandle) {
+                clearTimeout(timeoutHandle);
+                timeoutHandle = null;
+            }
+            resumeIfPaused();
+        };
+
+        let timedOut = false;
+        let timeoutHandle = setTimeout(() => {
+            timedOut = true;
+            cleanupTimers();
+            try {
+                child.kill('SIGTERM');
+            } catch {
+                // Ignore
+            }
+        }, cfg.vinaTimeoutMs);
+
+        let stdoutBuf = '';
+        let stderrBuf = '';
+        let seenRuler = false;
+        let starCount = 0;
+        let lastReportedPct = -1;
+
+        child.stdout.on('data', (chunk) => {
+            const text = chunk.toString('utf8');
+            stdoutBuf += text;
+
+            if (!seenRuler && stdoutBuf.includes('|----|')) {
+                seenRuler = true;
+                const afterRuler = stdoutBuf.slice(stdoutBuf.lastIndexOf('|----|') + 6);
+                const rulerEnd = afterRuler.indexOf('\n');
+                const initialStars = rulerEnd >= 0 ? afterRuler.slice(rulerEnd + 1) : '';
+                starCount = (initialStars.match(/\*/g) || []).length;
+            } else if (seenRuler) {
+                const added = (text.match(/\*/g) || []).length;
+                starCount += added;
+            }
+
+            if (seenRuler && onPercent) {
+                const pct = Math.min(100, Math.round((starCount / 51) * 100));
+                if (pct !== lastReportedPct) {
+                    lastReportedPct = pct;
+                    onPercent(pct);
+                }
+            }
+        });
+
+        child.stderr.on('data', (chunk) => {
+            stderrBuf += chunk.toString('utf8');
+        });
+
+        child.on('error', (err) => {
+            cleanupTimers();
+            reject(err);
+        });
+
+        child.on('close', (code) => {
+            cleanupTimers();
+            if (timedOut) {
+                reject(new Error(`AutoDock Vina timed out after ${Math.round(cfg.vinaTimeoutMs / 1000)}s`));
+                return;
+            }
+            if (code !== 0) {
+                reject(new Error(stderrBuf.trim() || `AutoDock Vina exited with code ${code}`));
+                return;
+            }
+            if (onPercent && lastReportedPct < 100) {
+                onPercent(100);
+            }
+            resolve({ stdout: stdoutBuf, stderr: stderrBuf });
+        });
+    });
+}
+
+async function runAutoDockVina(
+    pdbPath,
+    ligand,
+    pocket,
+    centerOffset,
+    allProteinAtoms,
+    { seqHash = null, exhaustiveness = null, onStageProgress = null } = {}
+) {
+    const cfg = getDockingConfig();
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phetamine-vina-'));
     try {
         const ligMolPath = path.join(tmpDir, 'ligand.mol');
         const ligPdbqtPath = path.join(tmpDir, 'ligand.pdbqt');
-        const recPdbqtPath = path.join(tmpDir, 'receptor.pdbqt');
         const outPdbqtPath = path.join(tmpDir, 'docked.pdbqt');
 
-        fs.writeFileSync(ligMolPath, serializeLigandToMolV2000(ligand.mol3d), 'utf8');
+        onStageProgress?.({ progress: 6, stage: 'preparing_receptor' });
+        const recPdbqtPath = await ensureReceptorPdbqt(pdbPath, seqHash, tmpDir);
 
-        await execFileAsync('obabel', ['-ipdb', pdbPath, '-opdbqt', '-O', recPdbqtPath, '-xr'], { timeout: 20000 });
+        onStageProgress?.({ progress: 12, stage: 'preparing_ligand' });
+        fs.writeFileSync(ligMolPath, serializeLigandToMolV2000(ligand.mol3d), 'utf8');
         await execFileAsync('obabel', ['-imol', ligMolPath, '-opdbqt', '-O', ligPdbqtPath, '-h'], { timeout: 15000 });
 
         const cx = pocket.center.x + (centerOffset?.x || 0);
         const cy = pocket.center.y + (centerOffset?.y || 0);
         const cz = pocket.center.z + (centerOffset?.z || 0);
+        const exVal = exhaustiveness ?? cfg.exhaustiveness;
 
-        await execFileAsync(
-            'vina',
+        onStageProgress?.({ progress: 15, stage: 'running_vina' });
+        await spawnVinaWithProgress(
             [
                 '--receptor', recPdbqtPath,
                 '--ligand', ligPdbqtPath,
@@ -930,13 +1309,21 @@ async function runAutoDockVina(pdbPath, ligand, pocket, centerOffset, allProtein
                 '--size_x', '22',
                 '--size_y', '22',
                 '--size_z', '22',
-                '--exhaustiveness', '8',
+                '--cpu', String(cfg.vinaCpu),
+                '--exhaustiveness', String(exVal),
                 '--num_modes', '5',
                 '--out', outPdbqtPath,
             ],
-            { timeout: 60000 }
+            {
+                cfg,
+                onPercent: (vinaPct) => {
+                    const mapped = 15 + Math.round((vinaPct / 100) * 80);
+                    onStageProgress?.({ progress: mapped, stage: 'running_vina' });
+                },
+            }
         );
 
+        onStageProgress?.({ progress: 96, stage: 'analyzing_interactions' });
         const outText = fs.readFileSync(outPdbqtPath, 'utf8');
         const pocketAtoms = allProteinAtoms.filter(
             (a) => Math.hypot(a.x - pocket.center.x, a.y - pocket.center.y, a.z - pocket.center.z) <= 16.5
@@ -959,6 +1346,7 @@ export async function runMolecularDocking({
     centerOffset = { x: 0, y: 0, z: 0 },
     isAlphaFold = false,
     fallbackStructure = null,
+    onProgress = null,
 }) {
     const startedAt = Date.now();
     const ligand = prepareLigandForDocking(smiles);
@@ -998,8 +1386,14 @@ export async function runMolecularDocking({
     let isRealVina = false;
 
     if (tools.vinaReady && hasRealPdb) {
+        onProgress?.({ progress: 5, stage: 'preparing_receptor', engine: 'AutoDock Vina' });
         try {
-            poses = await runAutoDockVina(pdbPath, ligand, pocket, centerOffset, proteinData.atoms);
+            poses = await runAutoDockVina(pdbPath, ligand, pocket, centerOffset, proteinData.atoms, {
+                seqHash,
+                onStageProgress: ({ progress, stage }) => {
+                    onProgress?.({ progress, stage, engine: 'AutoDock Vina' });
+                },
+            });
             if (poses && poses.length > 0) {
                 engine = 'AutoDock Vina';
                 isRealVina = true;
@@ -1011,7 +1405,9 @@ export async function runMolecularDocking({
     }
 
     if (!poses) {
+        onProgress?.({ progress: 35, stage: 'running_preliminary', engine: 'Heuristic Docking (Preliminary)' });
         poses = runHeuristicDocking(ligand, proteinData.atoms, pocket);
+        onProgress?.({ progress: 95, stage: 'analyzing_interactions', engine: 'Heuristic Docking (Preliminary)' });
     }
 
     return {
@@ -1039,6 +1435,7 @@ export async function runBatchMolecularDocking({
     centerOffset = { x: 0, y: 0, z: 0 },
     isAlphaFold = false,
     fallbackStructure = null,
+    onProgress = null,
 }) {
     const startedAt = Date.now();
     if (!Array.isArray(ligands) || ligands.length === 0) {
@@ -1070,11 +1467,28 @@ export async function runBatchMolecularDocking({
     const pocket = detectBindingPocket(proteinData.atoms, proteinData.coLigandPocket, isAlphaFold);
     const tools = await checkDockingTools();
 
+    const cfg = getDockingConfig();
+    const batchList = ligands.slice(0, 20);
+    const total = batchList.length;
     const results = [];
     const errors = [];
 
-    for (const entry of ligands.slice(0, 20)) {
+    for (let idx = 0; idx < total; idx++) {
+        const entry = batchList[idx];
         const ligStart = Date.now();
+        const ligLabel = entry.ligandName || entry.smiles;
+        const basePct = Math.round((idx / total) * 100);
+        const sliceSpan = 100 / total;
+
+        onProgress?.({
+            progress: Math.max(2, basePct),
+            stage: tools.vinaReady && hasRealPdb ? 'running_vina' : 'running_preliminary',
+            engine: tools.vinaReady && hasRealPdb ? 'AutoDock Vina' : 'Heuristic Docking (Preliminary)',
+            currentIndex: idx + 1,
+            totalCount: total,
+            currentLigand: ligLabel,
+        });
+
         try {
             const ligand = prepareLigandForDocking(entry.smiles);
             if (ligand.heavyAtoms.length === 0) {
@@ -1087,7 +1501,21 @@ export async function runBatchMolecularDocking({
 
             if (tools.vinaReady && hasRealPdb) {
                 try {
-                    poses = await runAutoDockVina(pdbPath, ligand, pocket, centerOffset, proteinData.atoms);
+                    poses = await runAutoDockVina(pdbPath, ligand, pocket, centerOffset, proteinData.atoms, {
+                        seqHash,
+                        exhaustiveness: cfg.batchExhaustiveness,
+                        onStageProgress: ({ progress, stage }) => {
+                            const overall = Math.min(99, Math.round(basePct + (progress / 100) * sliceSpan));
+                            onProgress?.({
+                                progress: overall,
+                                stage,
+                                engine: 'AutoDock Vina',
+                                currentIndex: idx + 1,
+                                totalCount: total,
+                                currentLigand: ligLabel,
+                            });
+                        },
+                    });
                     if (poses && poses.length > 0) {
                         engine = 'AutoDock Vina';
                         isRealVina = true;
@@ -1099,6 +1527,14 @@ export async function runBatchMolecularDocking({
 
             if (!poses) {
                 poses = runHeuristicDocking(ligand, proteinData.atoms, pocket);
+                onProgress?.({
+                    progress: Math.min(99, Math.round(((idx + 1) / total) * 100)),
+                    stage: 'running_preliminary',
+                    engine: 'Heuristic Docking (Preliminary)',
+                    currentIndex: idx + 1,
+                    totalCount: total,
+                    currentLigand: ligLabel,
+                });
             }
 
             results.push({
