@@ -10,7 +10,7 @@
 
 import { getReceptorCache, saveReceptorCache } from './db.js';
 
-const REQUEST_TIMEOUT_MS = 8000;
+const REQUEST_TIMEOUT_MS = 15000;
 
 /**
  * Curated mapping of the 10 human receptor panels to ChEMBL target IDs and name patterns.

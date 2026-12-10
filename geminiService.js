@@ -16,24 +16,24 @@ const REQUEST_TIMEOUT_MS = 35000;
 
 export const GEMINI_MODELS = [
     {
-        id: 'gemini-2.5-flash',
-        label: 'Gemini 2.5 Flash',
-        description: 'Fast & balanced structural reasoning',
+        id: 'gemini-3.5-flash-lite',
+        label: 'Gemini 3.5 Flash-Lite',
+        description: 'Latest fast & lightweight reasoning',
     },
     {
         id: 'gemini-2.5-pro',
         label: 'Gemini 2.5 Pro',
-        description: 'Deepest pharmacological & mechanistic analysis',
+        description: 'Deep pharmacological & structural analysis',
+    },
+    {
+        id: 'gemini-2.5-flash',
+        label: 'Gemini 2.5 Flash',
+        description: 'Balanced structural reasoning',
     },
     {
         id: 'gemini-2.5-flash-lite',
         label: 'Gemini 2.5 Flash-Lite',
-        description: 'Lowest latency lightweight summary',
-    },
-    {
-        id: 'gemini-2.0-flash',
-        label: 'Gemini 2.0 Flash',
-        description: 'Previous-generation fast model',
+        description: 'Low-latency summary',
     },
 ];
 
@@ -124,12 +124,16 @@ export async function fetchAvailableGeminiModels() {
             }))
             .sort((a, b) => {
                 const rank = (id) => {
-                    if (id === 'gemini-2.5-flash') return 0;
-                    if (id === 'gemini-2.5-pro') return 1;
-                    if (id === 'gemini-2.5-flash-lite') return 2;
-                    if (id === 'gemini-2.0-flash') return 3;
+                    if (id === 'gemini-3.5-flash-lite') return 0;
+                    if (id === 'gemini-3.5-flash') return 1;
+                    if (id.startsWith('gemini-3.5')) return 2;
+                    if (id.startsWith('gemini-3-flash')) return 3;
+                    if (id.startsWith('gemini-3')) return 4;
+                    if (id === 'gemini-2.5-pro') return 10;
+                    if (id === 'gemini-2.5-flash-lite') return 11;
+                    if (id === 'gemini-2.5-flash') return 12;
                     if (id.includes('preview') || id.includes('exp')) return 50;
-                    return 20;
+                    return 25;
                 };
                 const diff = rank(a.id) - rank(b.id);
                 return diff !== 0 ? diff : b.id.localeCompare(a.id);
@@ -138,10 +142,11 @@ export async function fetchAvailableGeminiModels() {
         if (liveModels.length > 0) {
             cachedLiveModels = liveModels;
             cachedLiveModelsAt = Date.now();
-            const chosenDefault = liveModels.some((m) => m.id === defaultModel)
+            // Prefer newest ranked live model if configured default is legacy 2.5-flash or missing
+            const preferredDefault = (defaultModel && defaultModel !== 'gemini-2.5-flash' && liveModels.some((m) => m.id === defaultModel))
                 ? defaultModel
-                : (liveModels.find((m) => /flash/i.test(m.id))?.id || liveModels[0].id);
-            return { configured: true, defaultModel: chosenDefault, models: liveModels, live: true };
+                : liveModels[0].id;
+            return { configured: true, defaultModel: preferredDefault, models: liveModels, live: true };
         }
     } catch {
         // Fall back gracefully to curated Gemini model list

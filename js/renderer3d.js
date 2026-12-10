@@ -567,19 +567,65 @@ export class MoleculeRenderer3D {
         const sphere = new THREE.Sphere();
         box.getBoundingSphere(sphere);
 
-        const radius = Math.max(sphere.radius + 2.8, 6.5);
+        const radius = Math.max(sphere.radius + 3.0, 7.0);
         const fovRad = (this.camera.fov * Math.PI) / 180;
         const aspect = this.camera.aspect || 1;
         const vDist = radius / Math.sin(fovRad / 2);
         const hFov = 2 * Math.atan(Math.tan(fovRad / 2) * aspect);
         const hDist = radius / Math.sin(hFov / 2);
-        const dist = Math.max(vDist, hDist) * 1.15;
+        const dist = Math.max(vDist, hDist) * 1.18;
 
-        const targetPos = new THREE.Vector3(
-            center.x + dist * 0.25,
-            center.y + dist * 0.20,
-            center.z + dist * 0.95
-        );
+        // Collect all protein C-alpha positions to avoid foreground ribbon occlusion
+        const caPoints = [];
+        for (const ch of this.proteinData?.structure?.chains || []) {
+            for (const r of ch.residues) {
+                caPoints.push(r);
+            }
+        }
+
+        // Sample 32 candidate viewing directions on a Fibonacci sphere and pick the most unobstructed line of sight
+        let bestDir = new THREE.Vector3(0.25, 0.20, 0.95).normalize();
+        if (caPoints.length > 0) {
+            let bestOcclusion = Infinity;
+            const nSamples = 32;
+            const golden = Math.PI * (3 - Math.sqrt(5));
+
+            for (let s = 0; s < nSamples; s++) {
+                const y = 1 - (s / (nSamples - 1)) * 2;
+                const rad = Math.sqrt(Math.max(0, 1 - y * y));
+                const theta = golden * s;
+                const dx = Math.cos(theta) * rad;
+                const dy = y;
+                const dz = Math.sin(theta) * rad;
+
+                // Score occlusion along a cone/cylinder from pocket center toward camera
+                let occlusion = 0;
+                for (let i = 0; i < caPoints.length; i++) {
+                    const p = caPoints[i];
+                    const vx = p.x - center.x;
+                    const vy = p.y - center.y;
+                    const vz = p.z - center.z;
+                    const proj = vx * dx + vy * dy + vz * dz;
+                    // Only residues in FRONT of the ligand (between pocket and camera) block the view
+                    if (proj > 2.2 && proj < dist + 2.0) {
+                        const perpSq = (vx * vx + vy * vy + vz * vz) - proj * proj;
+                        // Wider cylinder closer to pocket mouth, weighted heavier when directly on center axis
+                        const blockRadius = 4.6 + proj * 0.14;
+                        if (perpSq < blockRadius * blockRadius) {
+                            const weight = 1.0 / (1.0 + perpSq * 0.25);
+                            occlusion += weight * (proj < 14 ? 2.5 : 1.0);
+                        }
+                    }
+                }
+
+                if (occlusion < bestOcclusion) {
+                    bestOcclusion = occlusion;
+                    bestDir.set(dx, dy, dz).normalize();
+                }
+            }
+        }
+
+        const targetPos = center.clone().addScaledVector(bestDir, dist);
 
         if (animate) {
             this.cameraTransition = {
