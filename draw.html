@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title><%= title %></title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+    <meta name="description" content="<%= description %>">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Phetamine">
+    <meta property="og:title" content="<%= title %>">
+    <meta property="og:description" content="<%= description %>">
+    <meta property="og:url" content="<%= ogUrl %>">
+    <meta property="og:image" content="<%= ogImageUrl %>">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body class="draw-page">
+    <div class="draw-shell">
+        <!-- Top Header Bar -->
+        <header class="draw-topbar">
+            <div class="draw-top-left">
+                <a href="/" class="brand glass-panel draw-brand-link" title="Back to 3D Molecular Studio">
+                    <div class="brand-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                            <polygon points="12 2.8 19.97 7.4 19.97 16.6 12 21.2 4.03 16.6 4.03 7.4"></polygon>
+                            <circle cx="12" cy="12" r="4.5"></circle>
+                        </svg>
+                    </div>
+                    <div class="brand-text">
+                        <h1>Phetamine</h1>
+                        <span data-i18n="drawSubtitle">MolDraw 2D Sketcher</span>
+                    </div>
+                </a>
+
+                <a href="/" class="fasta-open-btn glass-panel draw-back-btn">
+                    <span>←</span>
+                    <span data-i18n="drawBackStudio">3D Studio</span>
+                </a>
+            </div>
+
+            <div class="draw-top-center glass-panel">
+                <button id="undoBtn" class="draw-action-btn" type="button" title="Undo (Ctrl+Z)" disabled>
+                    <span>↶</span>
+                    <span data-i18n="drawUndo">Undo</span>
+                </button>
+                <button id="redoBtn" class="draw-action-btn" type="button" title="Redo (Ctrl+Shift+Z)" disabled>
+                    <span>↷</span>
+                    <span data-i18n="drawRedo">Redo</span>
+                </button>
+                <span class="dock-divider"></span>
+                <button id="centerBtn" class="draw-action-btn" type="button" data-i18n="drawCenter">Center</button>
+                <button id="clearBtn" class="draw-action-btn danger" type="button" data-i18n="clearBtn">Clear</button>
+                <span id="drawAngleBadge" class="draw-angle-badge" style="display: none;">120°</span>
+            </div>
+
+            <div class="draw-top-right">
+                <div id="langSwitch" class="lang-switch glass-panel" role="group" aria-label="Language">
+                    <button class="lang-btn active" data-lang="en" type="button">EN</button>
+                    <button class="lang-btn" data-lang="th" type="button">TH</button>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Workspace: Left Tools | 2D Canvas | Right IUPAC & SMILES Sidebar -->
+        <main class="draw-workspace">
+            <!-- Left Tool Rail -->
+            <aside class="draw-toolrail glass-panel" aria-label="Drawing Tools">
+                <div class="draw-tool-section">
+                    <span class="draw-section-label" data-i18n="drawBondsLabel">Bonds</span>
+                    <div class="draw-tool-grid">
+                        <button class="draw-tool-btn active" data-tool="bond-1" type="button" title="Single Bond (1)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="4" y1="18" x2="20" y2="6"/></svg>
+                        </button>
+                        <button class="draw-tool-btn" data-tool="bond-2" type="button" title="Double Bond (2)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="4" y1="15.5" x2="18" y2="5"/><line x1="6" y1="19" x2="20" y2="8.5"/></svg>
+                        </button>
+                        <button class="draw-tool-btn" data-tool="bond-3" type="button" title="Triple Bond (3)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="3" y1="14" x2="17" y2="4"/><line x1="5" y1="17" x2="19" y2="7"/><line x1="7" y1="20" x2="21" y2="10"/></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="draw-tool-section">
+                    <span class="draw-section-label" data-i18n="drawRingsLabel">Rings</span>
+                    <div class="draw-tool-grid">
+                        <button class="draw-tool-btn" data-tool="benzene" type="button" title="Benzene Ring (B)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">
+                                <polygon points="12 3 19.8 7.5 19.8 16.5 12 21 4.2 16.5 4.2 7.5"/>
+                                <circle cx="12" cy="12" r="4.3"/>
+                            </svg>
+                        </button>
+                        <button class="draw-tool-btn" data-tool="cyclohexane" type="button" title="Cyclohexane (6-ring)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">
+                                <polygon points="12 3 19.8 7.5 19.8 16.5 12 21 4.2 16.5 4.2 7.5"/>
+                            </svg>
+                        </button>
+                        <button class="draw-tool-btn" data-tool="cyclopentane" type="button" title="Cyclopentane (5-ring)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">
+                                <polygon points="12 3 20.5 9.2 17.3 19.2 6.7 19.2 3.5 9.2"/>
+                            </svg>
+                        </button>
+                        <button class="draw-tool-btn" data-tool="cyclobutane" type="button" title="Cyclobutane (4-ring)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">
+                                <rect x="5" y="5" width="14" height="14"/>
+                            </svg>
+                        </button>
+                        <button class="draw-tool-btn" data-tool="cyclopropane" type="button" title="Cyclopropane (3-ring)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round">
+                                <polygon points="12 4 20.5 19 3.5 19"/>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="draw-tool-section">
+                    <span class="draw-section-label" data-i18n="drawAtomsLabel">Atoms</span>
+                    <div class="draw-element-grid">
+                        <button class="draw-el-btn el-c" data-element="C" type="button" title="Carbon / Alkyl (C)">C</button>
+                        <button class="draw-el-btn el-n" data-element="N" type="button" title="Nitrogen (N)">N</button>
+                        <button class="draw-el-btn el-o" data-element="O" type="button" title="Oxygen (O)">O</button>
+                        <button class="draw-el-btn el-s" data-element="S" type="button" title="Sulfur (S)">S</button>
+                        <button class="draw-el-btn el-p" data-element="P" type="button" title="Phosphorus">P</button>
+                        <button class="draw-el-btn el-f" data-element="F" type="button" title="Fluorine (F)">F</button>
+                        <button class="draw-el-btn el-cl" data-element="Cl" type="button" title="Chlorine">Cl</button>
+                        <button class="draw-el-btn el-br" data-element="Br" type="button" title="Bromine">Br</button>
+                        <button class="draw-el-btn el-i" data-element="I" type="button" title="Iodine">I</button>
+                    </div>
+                </div>
+
+                <div class="draw-tool-section">
+                    <span class="draw-section-label" data-i18n="drawEditLabel">Edit</span>
+                    <div class="draw-tool-grid">
+                        <button class="draw-tool-btn" data-tool="select" type="button" title="Move Atom / Pan (V)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/>
+                            </svg>
+                        </button>
+                        <button class="draw-tool-btn" data-tool="charge-plus" type="button" title="Increase Charge (+)">+</button>
+                        <button class="draw-tool-btn" data-tool="charge-minus" type="button" title="Decrease Charge (−)">−</button>
+                        <button class="draw-tool-btn danger-tool" data-tool="erase" type="button" title="Eraser (E)">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M20 20H7L3 16a1 1 0 0 1 0-1.4l9.6-9.6a1 1 0 0 1 1.4 0l6.6 6.6a1 1 0 0 1 0 1.4L14 20"/>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- Center Interactive 2D Canvas -->
+            <section class="draw-canvas-wrap glass-panel" aria-label="2D Molecule Drawing Canvas">
+                <canvas id="drawCanvas"></canvas>
+            </section>
+
+            <!-- Right Live Preview Sidebar (IUPAC + SMILES + Save to Library) -->
+            <aside class="draw-sidebar glass-panel" aria-label="Live IUPAC and SMILES Preview">
+                <div class="draw-side-header">
+                    <span class="receptor-title" data-i18n="drawPreviewTitle">Live Preview</span>
+                </div>
+
+                <div class="draw-field">
+                    <label class="draw-field-label" for="drawIupacInput" data-i18n="drawIupacLabel">IUPAC Name</label>
+                    <input
+                        id="drawIupacInput"
+                        class="draw-iupac-input"
+                        type="text"
+                        spellcheck="false"
+                        autocomplete="off"
+                        placeholder="Auto-resolved from structure (or type custom name)..."
+                    />
+                    <span id="drawIupacStatus" class="draw-field-sub">Draw a structure to see its IUPAC name and SMILES</span>
+                </div>
+
+                <div class="draw-field">
+                    <div class="draw-field-row">
+                        <span class="draw-field-label">SMILES</span>
+                        <button id="copySmilesBtn" class="draw-mini-btn" type="button" data-i18n="drawCopyBtn" disabled>Copy</button>
+                    </div>
+                    <div id="drawSmilesOutput" class="draw-smiles-box">—</div>
+                </div>
+
+                <div class="draw-side-actions">
+                    <button id="saveLibraryBtn" class="btn-primary draw-full-btn" type="button" data-i18n="drawSaveLibraryBtn" disabled>Save to Library</button>
+                    <button id="open3dBtn" class="draw-secondary-btn draw-full-btn" type="button" data-i18n="drawOpen3dBtn" disabled>Open in 3D Studio →</button>
+                </div>
+
+                <div id="drawSaveNotice" class="draw-save-notice" style="display: none;"></div>
+
+                <div class="draw-tips">
+                    <div data-i18n="drawTip1">• Click or drag any ring corner to sprout alkyl chains or atoms (snaps every 30°).</div>
+                    <div data-i18n="drawTip2">• Hover a bond with a Ring tool to fuse rings; drag to another atom to close a ring.</div>
+                    <div data-i18n="drawTip3">• Click an atom with an Element tool (N, O, F, Cl…) to replace it.</div>
+                </div>
+            </aside>
+        </main>
+    </div>
+
+    <script type="module" src="/js/moldraw.js"></script>
+</body>
+</html>

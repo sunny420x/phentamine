@@ -103,13 +103,106 @@ export function createApp() {
 
         const initialHistoryJson = JSON.stringify(historyItems).replace(/</g, '\\u003c');
         res.render('index.html', {
-            title: 'Phetamine — 3D IUPAC Molecular & Docking Studio',
+            title: 'Phetamine — 3D Molecular & Docking Studio',
             description: 'Interactive 3D molecular viewer, human receptor affinity profiler (ChEMBL), FASTA/PDB protein viewer, molecular docking & Gemini AI pocket analysis.',
             ogUrl: `${siteOrigin}/`,
             ogImageUrl: `${siteOrigin}/og-image.png`,
             historyItems,
             initialHistoryJson,
         });
+    });
+
+    // Render 2D Molecule Sketcher (/draw — MolDraw)
+    app.get('/draw', (req, res) => {
+        const rawPublicUrl = (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
+        const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+        const proto = forwardedProto || req.protocol || 'http';
+        const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+        const host = forwardedHost || req.get('host') || 'localhost:3000';
+        const siteOrigin = rawPublicUrl || `${proto}://${host}`;
+
+        res.render('draw.html', {
+            title: 'Phetamine — MolDraw 2D Molecule Sketcher',
+            description: 'Draw custom 2D chemical structures with angle snapping, ring templates, live IUPAC & SMILES resolution, and 1-click export to 3D Studio and AutoDock Vina.',
+            ogUrl: `${siteOrigin}/draw`,
+            ogImageUrl: `${siteOrigin}/og-image.png`,
+        });
+    });
+
+    // Reverse lookup: SMILES -> IUPAC Name (PubChem PUG REST + NCI CACTUS fallback, cached)
+    const smilesIupacCache = new Map();
+    app.get('/api/smiles-to-iupac', async (req, res) => {
+        const smiles = typeof req.query?.smiles === 'string' ? req.query.smiles.trim() : '';
+        if (!smiles || smiles.length > 1000) {
+            return res.status(400).json({ error: 'SMILES is required (1-1000 chars)' });
+        }
+
+        if (smilesIupacCache.has(smiles)) {
+            res.set('Cache-Control', 'no-store');
+            return res.json(smilesIupacCache.get(smiles));
+        }
+
+        let iupacName = null;
+        let commonName = null;
+        let source = null;
+
+        // 1. PubChem PUG REST via POST (safely handles #, /, \ in SMILES)
+        try {
+            const pcRes = await fetch(
+                'https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/smiles/property/IUPACName,Title/JSON',
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded',
+                        Accept: 'application/json',
+                    },
+                    body: new URLSearchParams({ smiles }).toString(),
+                    signal: AbortSignal.timeout(7000),
+                }
+            );
+            if (pcRes.ok) {
+                const pcData = await pcRes.json();
+                const prop = pcData?.PropertyTable?.Properties?.[0];
+                if (prop?.IUPACName) {
+                    iupacName = String(prop.IUPACName).trim();
+                    commonName = prop.Title ? String(prop.Title).trim() : null;
+                    source = 'PubChem';
+                }
+            }
+        } catch {
+            // Fall through to CACTUS
+        }
+
+        // 2. NCI CACTUS fallback
+        if (!iupacName) {
+            try {
+                const cactusRes = await fetch(
+                    `https://cactus.nci.nih.gov/chemical/structure/${encodeURIComponent(smiles)}/iupac_name`,
+                    { signal: AbortSignal.timeout(6000) }
+                );
+                if (cactusRes.ok) {
+                    const txt = (await cactusRes.text()).trim();
+                    if (txt && !txt.toLowerCase().includes('<html') && txt.length < 300) {
+                        iupacName = txt.split(/\r?\n/)[0].trim();
+                        source = 'NCI CACTUS';
+                    }
+                }
+            } catch {
+                // Non-fatal
+            }
+        }
+
+        const payload = { smiles, iupacName, commonName, source };
+        if (iupacName) {
+            if (smilesIupacCache.size >= 500) {
+                const firstKey = smilesIupacCache.keys().next().value;
+                smilesIupacCache.delete(firstKey);
+            }
+            smilesIupacCache.set(smiles, payload);
+        }
+
+        res.set('Cache-Control', 'no-store');
+        return res.json(payload);
     });
 
     // Health & Database Schema Migration Status
