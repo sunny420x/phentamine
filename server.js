@@ -67,6 +67,13 @@ export function createApp() {
     app.use('/css', express.static(path.join(__dirname, 'css')));
     app.use('/js', express.static(path.join(__dirname, 'js')));
 
+    // Serve Open Graph social preview image (1280x640 PNG)
+    const ogImagePath = path.join(__dirname, 'docs', 'screenshots', 'og-image.png');
+    app.get('/og-image.png', (req, res) => {
+        res.set('Cache-Control', 'public, max-age=86400');
+        res.sendFile(ogImagePath);
+    });
+
     // Render index.html via EJS with server-side database history data
     app.get('/', async (req, res) => {
         let historyItems = [];
@@ -75,9 +82,20 @@ export function createApp() {
         } catch (err) {
             console.warn('[DB] Failed to preload history on /:', err.message);
         }
+
+        const rawPublicUrl = (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
+        const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+        const proto = forwardedProto || req.protocol || 'http';
+        const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+        const host = forwardedHost || req.get('host') || 'localhost:3000';
+        const siteOrigin = rawPublicUrl || `${proto}://${host}`;
+
         const initialHistoryJson = JSON.stringify(historyItems).replace(/</g, '\\u003c');
         res.render('index.html', {
-            title: 'Phetamine — 3D IUPAC Molecular Viewer',
+            title: 'Phetamine — 3D IUPAC Molecular & Docking Studio',
+            description: 'Interactive 3D molecular viewer, human receptor affinity profiler (ChEMBL), FASTA/PDB protein viewer, molecular docking & Gemini AI pocket analysis.',
+            ogUrl: `${siteOrigin}/`,
+            ogImageUrl: `${siteOrigin}/og-image.png`,
             historyItems,
             initialHistoryJson,
         });
