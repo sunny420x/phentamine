@@ -6,7 +6,7 @@
     <title><%= title %></title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/css/style.css">
     <script type="importmap">
     {
@@ -29,7 +29,7 @@
                     <div class="brand-icon" aria-hidden="true">3D</div>
                     <div class="brand-text">
                         <h1>Phetamine</h1>
-                        <span>IUPAC 3D Molecular Studio</span>
+                        <span data-i18n="brandSubtitle">IUPAC 3D Molecular Studio</span>
                     </div>
                 </div>
 
@@ -56,10 +56,15 @@
 
                     <div class="export-wrap">
                         <button id="exportMenuBtn" class="fasta-open-btn glass-panel" type="button" title="Export current 3D structure as SDF, PDB, or FASTA" aria-haspopup="menu" aria-expanded="false">
-                            <span class="export-tag">EXPORT</span>
+                            <span class="export-tag" data-i18n="exportTag">EXPORT</span>
                             <span>▾</span>
                         </button>
                         <div id="exportMenu" class="export-menu glass-panel" role="menu" aria-hidden="true"></div>
+                    </div>
+
+                    <div id="langSwitch" class="lang-switch glass-panel" role="group" aria-label="Language">
+                        <button class="lang-btn active" data-lang="en" type="button">EN</button>
+                        <button class="lang-btn" data-lang="th" type="button">TH</button>
                     </div>
                 </div>
             </div>
@@ -69,7 +74,7 @@
             </div>
 
             <nav class="history-strip" aria-label="Search History">
-                <span class="history-label">History:</span>
+                <span class="history-label" data-i18n="historyLabel">History:</span>
                 <div id="historyContainer" class="history-list">
                     <% if (!historyItems || historyItems.length === 0) { %>
                         <span class="history-empty">No search history yet — enter an IUPAC name above to generate a 3D molecule</span>
@@ -88,7 +93,7 @@
                         <% }); %>
                     <% } %>
                 </div>
-                <button id="clearHistoryBtn" class="history-clear-btn" type="button" title="Clear all history" style="<%= historyItems && historyItems.length > 0 ? '' : 'display: none;' %>">
+                <button id="clearHistoryBtn" class="history-clear-btn" type="button" title="Clear all history" data-i18n="clearAll" style="<%= historyItems && historyItems.length > 0 ? '' : 'display: none;' %>">
                     Clear All
                 </button>
             </nav>
@@ -99,7 +104,7 @@
             <aside id="screeningPanel" class="screening-card glass-panel" aria-label="Virtual Screening Ranking" style="display: none;">
                 <div class="screening-header">
                     <div class="receptor-title-group">
-                        <span class="receptor-title">Screening Ranking</span>
+                        <span class="receptor-title" data-i18n="screeningRanking">Screening Ranking</span>
                         <span id="screeningCountBadge" class="receptor-count-badge">0</span>
                     </div>
                     <div class="receptor-actions">
@@ -170,13 +175,13 @@
                 </div>
 
                 <div id="proteinTabBar" class="protein-tab-bar" style="display: none;">
-                    <button class="protein-tab-btn active" data-tab="docking" type="button">Docking</button>
-                    <button class="protein-tab-btn" data-tab="summary" type="button">AI Summary</button>
-                    <button class="protein-tab-btn" data-tab="sequence" type="button">Sequence</button>
+                    <button class="protein-tab-btn active" data-tab="docking" data-i18n="tabDocking" type="button">Docking</button>
+                    <button class="protein-tab-btn" data-tab="summary" data-i18n="tabAiSummary" type="button">AI Summary</button>
+                    <button class="protein-tab-btn" data-tab="sequence" data-i18n="tabSequence" type="button">Sequence</button>
                 </div>
 
                 <div id="proteinRecordBar" class="protein-record-bar" style="display: none;">
-                    <label for="proteinRecordSelect">Sequence:</label>
+                    <label for="proteinRecordSelect" data-i18n="sequenceSelector">Sequence:</label>
                     <select id="proteinRecordSelect" class="protein-record-select"></select>
                 </div>
 
@@ -191,7 +196,7 @@
         </aside>
 
         <!-- Subtle Controls Hint -->
-        <div class="controls-hint glass-panel">
+        <div class="controls-hint glass-panel" data-i18n="controlsHint">
             Left Drag: Rotate · Scroll: Zoom · Right Drag: Pan
         </div>
 
@@ -202,7 +207,7 @@
                     <circle cx="12" cy="12" r="9"></circle>
                     <path d="M9 8v8M15 8v8M9 12h6"></path>
                 </svg>
-                <span>Hydrogens (H)</span>
+                <span data-i18n="hydrogensBtn">Hydrogens (H)</span>
             </button>
 
             <div id="proteinColorGroup" class="mode-group" role="group" aria-label="Protein color scheme" style="display: none;">
@@ -215,7 +220,7 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M4 7V4h16v3M9 20h6M12 4v16"></path>
                 </svg>
-                <span>Labels</span>
+                <span data-i18n="labelsBtn">Labels</span>
             </button>
 
             <button id="toggleRotateBtn" class="dock-btn" type="button" title="Toggle auto-rotation">
@@ -223,7 +228,7 @@
                     <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"></path>
                     <path d="M21 3v5h-5"></path>
                 </svg>
-                <span>Auto-Rotate</span>
+                <span data-i18n="autoRotateBtn">Auto-Rotate</span>
             </button>
 
             <span class="dock-divider"></span>
@@ -241,7 +246,7 @@
                     <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
                     <path d="M3 3v5h5"></path>
                 </svg>
-                <span>Reset View</span>
+                <span data-i18n="resetViewBtn">Reset View</span>
             </button>
         </section>
 
@@ -250,20 +255,20 @@
             <div class="fasta-modal glass-panel" role="dialog" aria-modal="true" aria-labelledby="fastaModalTitle">
                 <div class="modal-header">
                     <div>
-                        <h2 id="fastaModalTitle">Import Structure (FASTA / SDF / PDB)</h2>
-                        <p class="modal-subtitle">Load exported .sdf, .mol, .pdb (including docked complexes), or FASTA protein sequences</p>
+                        <h2 id="fastaModalTitle" data-i18n="importModalTitle">Import Structure (FASTA / SDF / PDB)</h2>
+                        <p class="modal-subtitle" data-i18n="importModalSubtitle">Load exported .sdf, .mol, .pdb (including docked complexes), or FASTA protein sequences</p>
                     </div>
                     <button id="closeFastaModalBtn" class="icon-btn" type="button" aria-label="Close dialog">×</button>
                 </div>
 
                 <div id="fastaDropzone" class="fasta-dropzone" tabindex="0">
                     <input id="fastaFileInput" type="file" accept=".fasta,.fa,.faa,.fna,.sdf,.mol,.pdb,.txt" hidden />
-                    <span class="dropzone-title">Click to choose .fasta, .sdf, .mol, or .pdb — or drag &amp; drop here</span>
-                    <span id="fastaFileName" class="dropzone-sub">Automatically detects small molecules, proteins, and docked PDB complexes</span>
+                    <span class="dropzone-title" data-i18n="dropzoneTitle">Click to choose .fasta, .sdf, .mol, or .pdb — or drag &amp; drop here</span>
+                    <span id="fastaFileName" class="dropzone-sub" data-i18n="dropzoneSub">Automatically detects small molecules, proteins, and docked PDB complexes</span>
                 </div>
 
                 <div class="fasta-samples-bar">
-                    <span class="fasta-samples-label">Sample Proteins:</span>
+                    <span class="fasta-samples-label" data-i18n="sampleProteinsLabel">Sample Proteins:</span>
                     <div id="fastaSamplesList" class="fasta-samples-list"></div>
                 </div>
 
@@ -280,9 +285,9 @@
                 </div>
 
                 <div class="modal-footer">
-                    <button id="cancelFastaBtn" class="modal-cancel-btn" type="button">Cancel</button>
+                    <button id="cancelFastaBtn" class="modal-cancel-btn" type="button" data-i18n="cancelBtn">Cancel</button>
                     <button id="submitFastaBtn" class="btn-primary" type="button">
-                        <span>Load 3D Structure</span>
+                        <span data-i18n="load3dBtn">Load 3D Structure</span>
                     </button>
                 </div>
             </div>

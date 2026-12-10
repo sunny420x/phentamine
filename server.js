@@ -257,7 +257,8 @@ export function createApp() {
     });
 
     app.post('/api/dock/summary', async (req, res) => {
-        const { model, protein, ligand, docking, pose, previewOnly } = req.body || {};
+        const { model, protein, ligand, docking, pose, previewOnly, lang } = req.body || {};
+        const safeLang = lang === 'th' ? 'th' : 'en';
         if (!pose || !ligand) {
             return res.status(400).json({
                 error: 'Please run Molecular Docking first to summarize pocket interactions.',
@@ -265,13 +266,13 @@ export function createApp() {
         }
 
         if (previewOnly) {
-            const prompt = buildDockingSummaryPrompt({ protein, ligand, docking, pose });
+            const prompt = buildDockingSummaryPrompt({ protein, ligand, docking, pose, lang: safeLang });
             res.set('Cache-Control', 'no-store');
             return res.json({ prompt });
         }
 
         try {
-            const result = await generateDockingAISummary({ model, protein, ligand, docking, pose });
+            const result = await generateDockingAISummary({ model, protein, ligand, docking, pose, lang: safeLang });
             res.set('Cache-Control', 'no-store');
             return res.json(result);
         } catch (err) {

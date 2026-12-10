@@ -14,6 +14,7 @@ import {
 import { parseSMILES } from './smilesParser.js';
 import { generate3DCoordinates } from './layout3d.js';
 import { MoleculeRenderer3D } from './renderer3d.js';
+import { initLanguage, getLanguage, setLanguage, t, translatePotencyTier } from './i18n.js';
 
 // DOM Elements
 const canvas = document.getElementById('mainCanvas');
@@ -76,6 +77,7 @@ const receptorList = document.getElementById('receptorList');
 const openFastaBtn = document.getElementById('openFastaBtn');
 const exportMenuBtn = document.getElementById('exportMenuBtn');
 const exportMenu = document.getElementById('exportMenu');
+const langButtons = document.querySelectorAll('.lang-btn');
 const fastaModalBackdrop = document.getElementById('fastaModalBackdrop');
 
 // Virtual Screening Ranking Panel elements
@@ -137,6 +139,7 @@ let activeAiError = null;
 let aiPromptPreviewVisible = false;
 let aiPromptPreviewText = '';
 const aiSummaryCache = new Map();
+let lastReceptorPayload = null;
 let historyItems = [];
 let historyApiAvailable = true;
 let isResolving = false;
@@ -158,7 +161,46 @@ function clearError() {
 function setLoadingState(loading) {
     isResolving = loading;
     searchSubmitBtn.disabled = loading;
-    searchSubmitBtn.innerHTML = loading ? '<span>Resolving...</span>' : '<span>Generate</span>';
+    searchSubmitBtn.innerHTML = loading ? `<span>${t('resolvingBtn')}</span>` : `<span>${t('generateBtn')}</span>`;
+}
+
+function applyStaticTranslations() {
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+        const key = el.getAttribute('data-i18n');
+        if (key) el.textContent = t(key);
+    });
+    const importTagEl = openFastaBtn?.querySelector('.fasta-tag');
+    if (importTagEl) importTagEl.textContent = t('importTag');
+    iupacInput.placeholder = t('searchPlaceholder');
+    fastaTextarea.placeholder = t('importTextareaPlaceholder');
+    if (!isResolving) {
+        searchSubmitBtn.innerHTML = `<span>${t('generateBtn')}</span>`;
+    }
+    langButtons.forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.lang === getLanguage());
+    });
+}
+
+function refreshAllVisibleTranslations() {
+    applyStaticTranslations();
+    renderHistoryPills();
+    renderScreeningLeaderboard();
+
+    if (currentViewKind === 'protein' && activeProteinData) {
+        updateProteinInfoPanel(activeProteinData);
+        aiPromptPreviewText = '';
+        renderProteinRightPanel(activeProteinData);
+    } else if (activeMolecule3D && activeMoleculeMeta) {
+        const info = computeMoleculeInfo(activeMolecule3D);
+        updateInfoPanel(activeMolecule3D, info, {
+            iupacName: activeMoleculeMeta.iupacName,
+            name: activeMoleculeMeta.name,
+            source: activeMoleculeMeta.source || null,
+        });
+        if (lastReceptorPayload) {
+            renderReceptorRows(lastReceptorPayload.receptors || []);
+        }
+    }
 }
 
 function handleAtomHover(atom, clientX, clientY) {
@@ -173,17 +215,17 @@ function handleAtomHover(atom, clientX, clientY) {
     tooltipSymbol.style.backgroundColor = hexToCss(el.color);
     tooltipSymbol.style.color = atom.element === 'H' ? '#0f172a' : '#ffffff';
 
-    tooltipName.textContent = `${el.name} (${el.symbol})`;
-    tooltipSub.textContent = `Atomic #${el.number} · Atom #${atom.id + 1}`;
+    tooltipName.textContent = getLanguage() === 'th' && el.nameTh ? `${el.name} · ${el.nameTh}` : `${el.name} (${el.symbol})`;
+    tooltipSub.textContent = t('atomSub', { num: el.number, idx: atom.id + 1 });
 
-    const hybMap = { sp: 'sp (Linear)', sp2: 'sp² (Trigonal Planar)', sp3: 'sp³ (Tetrahedral)', s: '1s (Hydrogen)' };
+    const hybMap = { sp: t('hybSp'), sp2: t('hybSp2'), sp3: t('hybSp3'), s: t('hybS') };
     const hybLabel = hybMap[atom.hybridization] || atom.hybridization;
     const p = atom.position;
 
     tooltipMeta.innerHTML = `
-        <div>Hybridization: ${hybLabel}</div>
-        <div>Atomic Mass: ${el.mass.toFixed(3)} u${atom.charge ? ` · Charge: ${atom.charge > 0 ? '+' : ''}${atom.charge}` : ''}</div>
-        <div>Coords: (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}) Å</div>
+        <div>${t('hybridization')}: ${hybLabel}</div>
+        <div>${t('atomicMass')}: ${el.mass.toFixed(3)} u${atom.charge ? ` · ${t('charge')}: ${atom.charge > 0 ? '+' : ''}${atom.charge}` : ''}</div>
+        <div>${t('coords')}: (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}) Å</div>
     `;
 
     const offset = 16;
@@ -237,8 +279,8 @@ function handleResidueHover(res, clientX, clientY) {
 
     tooltipMeta.innerHTML = `
         ${plddtLine}
-        <div>Residue Group: ${group}</div>
-        <div>Cα Coords: (${res.x.toFixed(1)}, ${res.y.toFixed(1)}, ${res.z.toFixed(1)}) Å</div>
+        <div>${t('residueGroup')}: ${group}</div>
+        <div>${t('caCoords')}: (${res.x.toFixed(1)}, ${res.y.toFixed(1)}, ${res.z.toFixed(1)}) Å</div>
     `;
 
     const offset = 16;
@@ -263,8 +305,8 @@ function setDockModeUI(kind) {
     proteinRecordBar.style.display = 'none';
 
     const modeLabels = isProtein
-        ? { 'ball-and-stick': 'Ribbon', 'space-filling': 'Surface', stick: 'Cα Trace' }
-        : { 'ball-and-stick': 'Ball & Stick', 'space-filling': 'Space-Fill', stick: 'Stick' };
+        ? { 'ball-and-stick': t('modeRibbon'), 'space-filling': t('modeSurface'), stick: t('modeCaTrace') }
+        : { 'ball-and-stick': t('modeBallStick'), 'space-filling': t('modeSpaceFill'), stick: t('modeStick') };
 
     modeButtons.forEach((btn) => {
         const key = btn.dataset.mode;
@@ -274,17 +316,17 @@ function setDockModeUI(kind) {
 
 function updateInfoPanel(molecule, info, { iupacName = null, name = null, source = null } = {}) {
     setDockModeUI('molecule');
-    statLabel1.textContent = 'Molecular Weight';
+    statLabel1.textContent = t('molecularWeight');
     statUnit1.textContent = 'g/mol';
-    statLabel2.textContent = 'Atoms';
-    statLabel3.textContent = 'Bonds';
-    statLabel4.textContent = 'Rings / Charge';
-    legendTitle.textContent = 'Elements (CPK)';
+    statLabel2.textContent = t('atoms');
+    statLabel3.textContent = t('bonds');
+    statLabel4.textContent = t('ringsCharge');
+    legendTitle.textContent = t('elementsCpk');
 
-    rightPanelTitle.textContent = 'Receptor Affinity';
-    rightPanelFooter.innerHTML = '<span>Lower Ki / IC50 = Stronger</span><span>Higher pChEMBL = Stronger</span>';
+    rightPanelTitle.textContent = t('receptorAffinity');
+    rightPanelFooter.innerHTML = `<span>${t('receptorFooterLeft')}</span><span>${t('receptorFooterRight')}</span>`;
     const knownMeta = SAMPLE_MOLECULES.find((s) => s.smiles === molecule.smiles) || null;
-    const displayTitle = iupacName || name || (knownMeta ? knownMeta.name : '3D Molecule');
+    const displayTitle = iupacName || name || (knownMeta ? knownMeta.name : t('molecule3D'));
 
     molTitle.textContent = displayTitle;
     const badgeText = source || (knownMeta ? knownMeta.category : null);
@@ -406,7 +448,7 @@ async function clearAllHistory() {
 // --- Receptor Affinity Panel Helpers ---
 
 function formatAffinityValue(nm, relation = '=', type = 'Ki') {
-    if (nm === null || nm === undefined || !Number.isFinite(nm)) return 'No Data';
+    if (nm === null || nm === undefined || !Number.isFinite(nm)) return t('noData');
     const relPrefix = relation === '>' || relation === '>=' ? '> ' : '';
     if (nm >= 1000) {
         const uM = nm / 1000;
@@ -445,7 +487,7 @@ function setReceptorStatus(message, { isError = false, showRetry = false } = {})
         const retryBtn = document.createElement('button');
         retryBtn.type = 'button';
         retryBtn.className = 'receptor-retry-btn';
-        retryBtn.textContent = 'Retry';
+        retryBtn.textContent = t('retry');
         retryBtn.addEventListener('click', () => {
             if (activeSmiles) loadReceptorAffinity(activeSmiles, { forceRefresh: true });
         });
@@ -480,7 +522,7 @@ function renderReceptorRows(receptors = []) {
         badge.className = `receptor-value-badge tier-${r.potency?.tier || 'none'}`;
         badge.textContent = r.hasData
             ? formatAffinityValue(r.medianNm, r.relation, r.primaryType)
-            : 'No Data';
+            : t('noData');
 
         top.appendChild(nameWrap);
         top.appendChild(badge);
@@ -499,9 +541,10 @@ function renderReceptorRows(receptors = []) {
             const meta = document.createElement('div');
             meta.className = 'receptor-row-meta';
             const leftMeta = document.createElement('span');
+            const potencyTxt = translatePotencyTier(r.potency);
             leftMeta.textContent = r.pChEMBL != null
-                ? `pChEMBL ${r.pChEMBL.toFixed(2)} · ${r.potency.label}`
-                : r.potency.label;
+                ? `pChEMBL ${r.pChEMBL.toFixed(2)} · ${potencyTxt}`
+                : potencyTxt;
             const rightMeta = document.createElement('span');
             rightMeta.textContent = `n=${r.measurementCount}`;
             meta.appendChild(leftMeta);
@@ -543,8 +586,8 @@ async function loadReceptorAffinity(smiles, { forceRefresh = false } = {}) {
     refreshReceptorsBtn.disabled = true;
     receptorMatchBadge.textContent = '...';
     receptorChemblLink.style.display = 'none';
-    receptorSourceText.textContent = 'Querying PubChem / ChEMBL...';
-    setReceptorStatus('Fetching human receptor affinity from ChEMBL (Homo sapiens)...');
+    receptorSourceText.textContent = t('queryingChEMBL');
+    setReceptorStatus(t('fetchingChEMBL'));
 
     try {
         const qs = new URLSearchParams({ smiles });
@@ -575,22 +618,23 @@ async function loadReceptorAffinity(smiles, { forceRefresh = false } = {}) {
             ? 'ChEMBL · SQLite Cache'
             : (data.source || 'ChEMBL · Human');
 
+        lastReceptorPayload = data;
         renderReceptorRows(data.receptors || []);
 
         if (data.status === 'offline') {
-            setReceptorStatus(data.error || 'Unable to connect to ChEMBL', { isError: true, showRetry: true });
+            setReceptorStatus(data.error || t('chemblOffline'), { isError: true, showRetry: true });
         } else if (data.status === 'not_found') {
-            setReceptorStatus('Compound not found in ChEMBL (may be novel or untested experimentally)');
+            setReceptorStatus(t('chemblNotFound'));
         } else if (data.status === 'no_receptor_data') {
-            setReceptorStatus('Found in ChEMBL, but no affinity data reported for these 10 receptor groups');
+            setReceptorStatus(t('chemblNoReceptorData'));
         } else {
             setReceptorStatus(null);
         }
     } catch (err) {
         if (err.name === 'AbortError') return;
         receptorMatchBadge.textContent = '0/10';
-        receptorSourceText.textContent = 'Connection failed';
-        setReceptorStatus('Unable to load Receptor Affinity data', { isError: true, showRetry: true });
+        receptorSourceText.textContent = t('connectionFailed');
+        setReceptorStatus(t('failedReceptorLoad'), { isError: true, showRetry: true });
     } finally {
         refreshReceptorsBtn.disabled = false;
     }
@@ -654,20 +698,20 @@ function updateProteinInfoPanel(protein) {
     if (protein.organism) metaParts.push(protein.organism);
     molSmilesDisplay.textContent = metaParts.length > 0 ? metaParts.join(' · ') : protein.header;
 
-    statLabel1.textContent = 'Molecular Weight';
+    statLabel1.textContent = t('molecularWeight');
     statWeight.textContent = st.molecularWeightKDa.toFixed(2);
     statUnit1.textContent = 'kDa';
 
-    statLabel2.textContent = 'Isoelectric Point (pI)';
+    statLabel2.textContent = t('isoelectricPoint');
     statAtoms.textContent = `${st.isoelectricPoint.toFixed(2)}`;
 
-    statLabel3.textContent = 'GRAVY Hydropathy';
+    statLabel3.textContent = t('gravyHydropathy');
     statBonds.textContent = `${st.gravy >= 0 ? '+' : ''}${st.gravy.toFixed(2)}`;
 
-    statLabel4.textContent = 'Net Charge (pH 7.4)';
+    statLabel4.textContent = t('netChargePh74');
     statRings.textContent = `${st.chargeAt74 >= 0 ? '+' : ''}${st.chargeAt74.toFixed(1)}`;
 
-    legendTitle.textContent = 'Amino Acid Groups';
+    legendTitle.textContent = t('aminoAcidGroups');
     legendList.innerHTML = '';
     const groups = [
         { key: 'hydrophobic', label: 'Hydrophobic', color: '#3b82f6' },
@@ -699,7 +743,7 @@ function renderProteinRightPanel(protein) {
         : protein.source;
 
     if (protein.externalUrl) {
-        receptorChemblLink.textContent = protein.pdbId || protein.uniprotId || 'Open Source';
+        receptorChemblLink.textContent = protein.pdbId || protein.uniprotId || t('openSource');
         receptorChemblLink.href = protein.externalUrl;
         receptorChemblLink.style.display = 'inline';
     } else {
@@ -731,7 +775,7 @@ function renderProteinRightPanel(protein) {
 }
 
 function renderProteinSequenceTab(protein) {
-    rightPanelTitle.textContent = 'Protein Sequence';
+    rightPanelTitle.textContent = t('proteinSequence');
     const chainsCount = protein.structure?.chains?.length || 1;
 
     if (protein.isSchematicFallback && protein.notice) {
@@ -780,12 +824,12 @@ function renderProteinSequenceTab(protein) {
     receptorList.appendChild(seqBox);
 
     rightPanelFooter.innerHTML = protein.structure?.hasPlddt
-        ? '<span>Blue: pLDDT >90</span><span>Orange: <50</span>'
-        : '<span>N-term (Blue) → C-term (Red)</span>';
+        ? `<span>${t('seqFooterPlddtLeft')}</span><span>${t('seqFooterPlddtRight')}</span>`
+        : `<span>${t('seqFooterSpectrum')}</span>`;
 }
 
 function renderProteinDockingTab(protein) {
-    rightPanelTitle.textContent = 'Molecular Docking';
+    rightPanelTitle.textContent = t('molecularDocking');
     if (!isDocking) {
         if (activeDockNotice) {
             setReceptorStatus(activeDockNotice.text, { isError: activeDockNotice.isError });
@@ -808,14 +852,14 @@ function renderProteinDockingTab(protein) {
     const input = document.createElement('input');
     input.type = 'text';
     input.className = 'dock-input';
-    input.placeholder = 'Enter IUPAC to dock, e.g. dopamine';
+    input.placeholder = t('dockPlaceholder');
     input.disabled = isDocking;
 
     const runBtn = document.createElement('button');
     runBtn.type = 'submit';
     runBtn.className = 'dock-run-btn';
     runBtn.disabled = isDocking;
-    runBtn.textContent = isDocking ? 'Docking...' : 'Dock';
+    runBtn.textContent = isDocking ? t('dockingBtn') : t('dockBtn');
 
     form.appendChild(input);
     form.appendChild(runBtn);
@@ -831,8 +875,8 @@ function renderProteinDockingTab(protein) {
     const histTitle = document.createElement('div');
     histTitle.className = 'dock-sub-title';
     histTitle.textContent = historyItems.length > 0
-        ? 'Select ligand from search history:'
-        : 'No history yet — try a starter ligand:';
+        ? t('selectFromHistory')
+        : t('noHistoryTryStarter');
     section.appendChild(histTitle);
 
     const pickerList = document.createElement('div');
@@ -876,12 +920,12 @@ function renderProteinDockingTab(protein) {
     batchHead.className = 'batch-head';
     const batchTitle = document.createElement('span');
     batchTitle.className = 'dock-sub-title';
-    batchTitle.textContent = 'Batch Virtual Screening';
+    batchTitle.textContent = t('batchTitle');
 
     const batchToggle = document.createElement('button');
     batchToggle.type = 'button';
     batchToggle.className = 'batch-toggle-btn';
-    batchToggle.textContent = batchInputExpanded ? 'Hide' : 'Compare Multiple ▾';
+    batchToggle.textContent = batchInputExpanded ? t('hideBatch') : t('compareMultiple');
     batchToggle.addEventListener('click', () => {
         batchInputExpanded = !batchInputExpanded;
         renderProteinDockingTab(protein);
@@ -893,7 +937,7 @@ function renderProteinDockingTab(protein) {
     if (batchInputExpanded) {
         const ta = document.createElement('textarea');
         ta.className = 'batch-textarea';
-        ta.placeholder = 'One IUPAC name or SMILES per line:\ndopamine\nclozapine\namphetamine\ncaffeine';
+        ta.placeholder = t('batchPlaceholder');
         ta.value = batchInputDraft;
         ta.disabled = isDocking;
         ta.addEventListener('input', () => { batchInputDraft = ta.value; });
@@ -905,7 +949,7 @@ function renderProteinDockingTab(protein) {
         const fromHistBtn = document.createElement('button');
         fromHistBtn.type = 'button';
         fromHistBtn.className = 'batch-fill-btn';
-        fromHistBtn.textContent = '+ From History';
+        fromHistBtn.textContent = t('fromHistoryBtn');
         fromHistBtn.disabled = isDocking || historyItems.length === 0;
         fromHistBtn.addEventListener('click', () => {
             batchInputDraft = historyItems.slice(0, 12).map((it) => it.iupacName || it.name || it.smiles).join('\n');
@@ -915,7 +959,7 @@ function renderProteinDockingTab(protein) {
         const cnsBtn = document.createElement('button');
         cnsBtn.type = 'button';
         cnsBtn.className = 'batch-fill-btn';
-        cnsBtn.textContent = '+ CNS Panel';
+        cnsBtn.textContent = t('cnsPanelBtn');
         cnsBtn.disabled = isDocking;
         cnsBtn.addEventListener('click', () => {
             batchInputDraft = ['dopamine', 'clozapine', 'amphetamine', 'serotonin', 'caffeine'].join('\n');
@@ -926,7 +970,7 @@ function renderProteinDockingTab(protein) {
         runBatchBtn.type = 'button';
         runBatchBtn.className = 'batch-run-btn';
         runBatchBtn.disabled = isDocking;
-        runBatchBtn.textContent = isDocking ? 'Screening...' : 'Run Batch Screen';
+        runBatchBtn.textContent = isDocking ? t('screeningBtn') : t('runBatchBtn');
         runBatchBtn.addEventListener('click', () => runBatchScreeningRequest(ta.value));
 
         qRow.appendChild(fromHistBtn);
@@ -953,7 +997,7 @@ function renderProteinDockingTab(protein) {
 
         const engTag = document.createElement('span');
         engTag.className = `dock-engine-tag${res.isRealVina ? ' vina' : ''}`;
-        engTag.textContent = res.isRealVina ? 'AutoDock Vina' : 'Preliminary';
+        engTag.textContent = res.isRealVina ? 'AutoDock Vina' : t('preliminaryTag');
         head.appendChild(ligTitle);
         head.appendChild(engTag);
         card.appendChild(head);
@@ -974,19 +1018,19 @@ function renderProteinDockingTab(protein) {
         const focusBtn = document.createElement('button');
         focusBtn.type = 'button';
         focusBtn.className = 'dock-action-btn';
-        focusBtn.textContent = 'Focus Pocket';
+        focusBtn.textContent = t('focusPocket');
         focusBtn.addEventListener('click', () => renderer.focusDockedPocket(true));
 
         const fullBtn = document.createElement('button');
         fullBtn.type = 'button';
         fullBtn.className = 'dock-action-btn';
-        fullBtn.textContent = 'Full Protein';
+        fullBtn.textContent = t('fullProtein');
         fullBtn.addEventListener('click', () => renderer.frameProtein(true));
 
         const aiBtn = document.createElement('button');
         aiBtn.type = 'button';
         aiBtn.className = 'dock-action-btn';
-        aiBtn.textContent = 'AI Summary';
+        aiBtn.textContent = t('aiSummaryShortcut');
         aiBtn.addEventListener('click', () => {
             activeProteinTab = 'summary';
             renderProteinRightPanel(protein);
@@ -995,7 +1039,7 @@ function renderProteinDockingTab(protein) {
         const clearBtn = document.createElement('button');
         clearBtn.type = 'button';
         clearBtn.className = 'dock-action-btn danger';
-        clearBtn.textContent = 'Clear';
+        clearBtn.textContent = t('clearBtn');
         clearBtn.addEventListener('click', () => {
             activeDockResult = null;
             activeDockPoseIdx = 0;
@@ -1015,7 +1059,7 @@ function renderProteinDockingTab(protein) {
         // Top Poses selector
         const posesTitle = document.createElement('div');
         posesTitle.className = 'dock-sub-title';
-        posesTitle.textContent = `Top ${res.poses.length} Poses (${activePose.unit}):`;
+        posesTitle.textContent = t('topPosesTitle', { count: res.poses.length, unit: activePose.unit });
         card.appendChild(posesTitle);
 
         const posesList = document.createElement('div');
@@ -1042,7 +1086,7 @@ function renderProteinDockingTab(protein) {
         if (activePose.interactions?.length > 0) {
             const contTitle = document.createElement('div');
             contTitle.className = 'dock-sub-title';
-            contTitle.textContent = 'Pocket Interactions:';
+            contTitle.textContent = t('pocketInteractions');
             card.appendChild(contTitle);
 
             const contactsList = document.createElement('div');
@@ -1075,7 +1119,7 @@ function renderProteinDockingTab(protein) {
     }
 
     receptorList.appendChild(section);
-    rightPanelFooter.innerHTML = '<span class="dock-tag-hbond">Cyan: H-Bond</span><span class="dock-tag-salt">Pink: Salt</span><span class="dock-tag-hydro">Amber: Hydrophobic</span>';
+    rightPanelFooter.innerHTML = `<span class="dock-tag-hbond">${t('dockFooterHbond')}</span><span class="dock-tag-salt">${t('dockFooterSalt')}</span><span class="dock-tag-hydro">${t('dockFooterHydro')}</span>`;
 }
 
 async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName = null }) {
@@ -1083,7 +1127,7 @@ async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName 
 
     isDocking = true;
     activeDockNotice = null;
-    setReceptorStatus(`Running Molecular Docking (${ligandName || iupacQuery || smiles})...`);
+    setReceptorStatus(t('runningDocking', { name: ligandName || iupacQuery || smiles }));
     renderProteinDockingTab(activeProteinData);
 
     try {
@@ -1180,7 +1224,9 @@ function renderScreeningLeaderboard() {
     }
 
     screeningPanel.style.display = 'flex';
-    screeningCountBadge.textContent = `${screeningResults.length} hit${screeningResults.length === 1 ? '' : 's'}`;
+    screeningCountBadge.textContent = screeningResults.length === 1
+        ? t('hitsSingular', { count: 1 })
+        : t('hitsPlural', { count: screeningResults.length });
     screeningList.innerHTML = '';
 
     // Scale relative bar lengths against best (most negative) score
@@ -1242,7 +1288,7 @@ async function runBatchScreeningRequest(rawText) {
         .filter(Boolean);
 
     if (entries.length === 0) {
-        setReceptorStatus('Enter at least 1 IUPAC name or SMILES in the batch box.', { isError: true });
+        setReceptorStatus(t('batchEmptyErr'), { isError: true });
         return;
     }
 
@@ -1261,7 +1307,7 @@ async function runBatchScreeningRequest(rawText) {
 
     isDocking = true;
     activeDockNotice = null;
-    setReceptorStatus(`Running Batch Virtual Screening (${items.length} ligands)...`);
+    setReceptorStatus(t('runningBatch', { count: items.length }));
     renderProteinDockingTab(activeProteinData);
 
     try {
@@ -1302,12 +1348,12 @@ async function runBatchScreeningRequest(rawText) {
 
         if (data.errors && data.errors.length > 0) {
             const failedList = data.errors.map((e) => e.query).join(', ');
-            activeDockNotice = { text: `Screened ${data.succeeded}/${data.totalRequested} ligands (${data.elapsedMs} ms). Skipped: ${failedList}`, isError: false };
+            activeDockNotice = { text: t('batchPartial', { ok: data.succeeded, total: data.totalRequested, ms: data.elapsedMs, failed: failedList }), isError: false };
         } else {
-            activeDockNotice = { text: `Batch complete: ranked ${data.succeeded} ligands in ${data.elapsedMs} ms.`, isError: false };
+            activeDockNotice = { text: t('batchComplete', { count: data.succeeded, ms: data.elapsedMs }), isError: false };
         }
     } catch (err) {
-        activeDockNotice = { text: err.message || 'Batch screening failed', isError: true };
+        activeDockNotice = { text: err.message || t('batchFailed'), isError: true };
     } finally {
         isDocking = false;
         if (activeProteinData && currentViewKind === 'protein') {
@@ -1438,6 +1484,7 @@ function buildSummaryRequestPayload(protein, dockRes, pose) {
 
     return {
         model: selectedGeminiModel,
+        lang: getLanguage(),
         protein: {
             name: protein.name,
             uniprotId: protein.uniprotId,
@@ -1470,11 +1517,11 @@ function buildSummaryRequestPayload(protein, dockRes, pose) {
 }
 
 function getSummaryCacheKey(protein, dockRes, pose, model) {
-    return `${protein?.seqHash || ''}:${dockRes?.ligandSmiles || ''}:pose${pose?.rank || 1}:${model}`;
+    return `${protein?.seqHash || ''}:${dockRes?.ligandSmiles || ''}:pose${pose?.rank || 1}:${model}:${getLanguage()}`;
 }
 
 function renderProteinSummaryTab(protein) {
-    rightPanelTitle.textContent = 'AI Interaction Summary';
+    rightPanelTitle.textContent = t('aiInteractionSummary');
     if (!isSummarizingAI) {
         if (activeAiError) {
             setReceptorStatus(activeAiError, { isError: true });
@@ -1495,11 +1542,11 @@ function renderProteinSummaryTab(protein) {
     labelRow.className = 'ai-model-row';
     const lbl = document.createElement('span');
     lbl.className = 'dock-sub-title';
-    lbl.textContent = 'Gemini Model:';
+    lbl.textContent = t('geminiModel');
 
     const keyBadge = document.createElement('span');
     keyBadge.className = 'ai-key-badge';
-    keyBadge.innerHTML = `<span class="ai-key-dot${geminiKeyConfigured ? '' : ' missing'}"></span><span>${geminiKeyConfigured ? '.env Key Ready' : 'Set GEMINI_API_KEY in .env'}</span>`;
+    keyBadge.innerHTML = `<span class="ai-key-dot${geminiKeyConfigured ? '' : ' missing'}"></span><span>${geminiKeyConfigured ? t('envKeyReady') : t('envKeyMissing')}</span>`;
     labelRow.appendChild(lbl);
     labelRow.appendChild(keyBadge);
     configCard.appendChild(labelRow);
@@ -1526,13 +1573,13 @@ function renderProteinSummaryTab(protein) {
     if (!activeDockResult || !activeDockResult.poses?.length) {
         const empty = document.createElement('div');
         empty.className = 'ai-empty-state';
-        empty.textContent = 'Run a Molecular Docking pose in the Docking tab first, then return here to summarize what each pocket interaction means using Gemini AI.';
+        empty.textContent = t('aiEmptyState');
         section.appendChild(empty);
 
         const goBtn = document.createElement('button');
         goBtn.type = 'button';
         goBtn.className = 'ai-secondary-btn';
-        goBtn.textContent = '← Go to Docking Tab';
+        goBtn.textContent = t('goToDocking');
         goBtn.addEventListener('click', () => {
             activeProteinTab = 'docking';
             renderProteinRightPanel(protein);
@@ -1540,7 +1587,7 @@ function renderProteinSummaryTab(protein) {
         section.appendChild(goBtn);
 
         receptorList.appendChild(section);
-        rightPanelFooter.innerHTML = '<span>Powered by Gemini API</span><span>.env config</span>';
+        rightPanelFooter.innerHTML = `<span>${t('aiFooterLeft')}</span><span>${t('aiFooterEnv')}</span>`;
         return;
     }
 
@@ -1569,14 +1616,14 @@ function renderProteinSummaryTab(protein) {
     genBtn.className = 'ai-generate-btn';
     genBtn.disabled = isSummarizingAI;
     genBtn.textContent = isSummarizingAI
-        ? 'Analyzing with Gemini...'
-        : (cachedSummary ? 'Regenerate Summary' : 'Generate AI Summary');
+        ? t('analyzingGemini')
+        : (cachedSummary ? t('regenerateSummary') : t('generateAiSummary'));
     genBtn.addEventListener('click', () => runGeminiSummary(protein, activeDockResult, activePose));
 
     const promptBtn = document.createElement('button');
     promptBtn.type = 'button';
     promptBtn.className = 'ai-secondary-btn';
-    promptBtn.textContent = aiPromptPreviewVisible ? 'Hide Prompt' : 'Prompt';
+    promptBtn.textContent = aiPromptPreviewVisible ? t('hidePrompt') : t('showPrompt');
     promptBtn.title = 'Inspect the pre-built prompt sent to Gemini';
     promptBtn.addEventListener('click', () => togglePromptPreview(protein, activeDockResult, activePose));
 
@@ -1614,7 +1661,7 @@ function renderProteinSummaryTab(protein) {
     }
 
     receptorList.appendChild(section);
-    rightPanelFooter.innerHTML = '<span>Powered by Gemini API</span><span>Pocket Analysis</span>';
+    rightPanelFooter.innerHTML = `<span>${t('aiFooterLeft')}</span><span>${t('aiFooterRight')}</span>`;
 }
 
 async function togglePromptPreview(protein, dockRes, pose) {
@@ -1653,7 +1700,7 @@ async function runGeminiSummary(protein, dockRes, pose) {
 
     isSummarizingAI = true;
     activeAiError = null;
-    setReceptorStatus(`Sending pocket interactions to ${selectedGeminiModel}...`);
+    setReceptorStatus(t('sendingToGemini', { model: selectedGeminiModel }));
     renderProteinSummaryTab(protein);
 
     try {
@@ -1882,8 +1929,8 @@ function buildExportMenuItems() {
     if (currentViewKind === 'molecule' && activeMolecule3D) {
         const slug = makeSafeFileSlug(activeMoleculeMeta?.name || activeMoleculeMeta?.iupacName, 'molecule');
         items.push({
-            title: 'Export Molecule (.sdf)',
-            sub: '3D coordinates, bonds & metadata (ChimeraX / Avogadro)',
+            title: t('exportMolSdfTitle'),
+            sub: t('exportMolSdfSub'),
             action: () => exportFromEndpoint('/api/export/sdf', {
                 filename: `${slug}.sdf`,
                 records: [{
@@ -1901,8 +1948,8 @@ function buildExportMenuItems() {
             }, `${slug}.sdf`, 'chemical/x-mdl-sdfile;charset=utf-8'),
         });
         items.push({
-            title: 'Export Molecule (.pdb)',
-            sub: 'Standard PDB HETATM + CONECT bonds (PyMOL / Mol*)',
+            title: t('exportMolPdbTitle'),
+            sub: t('exportMolPdbSub'),
             action: () => exportFromEndpoint('/api/export/pdb', {
                 kind: 'molecule',
                 filename: `${slug}.pdb`,
@@ -1921,8 +1968,8 @@ function buildExportMenuItems() {
         if (hasDock && activePose) {
             const lSlug = makeSafeFileSlug(activeDockResult.ligandName, 'ligand');
             items.push({
-                title: 'Export Docked Complex (.pdb)',
-                sub: `Protein + Pose #${activePose.rank} (${activePose.score.toFixed(2)}) — re-importable`,
+                title: t('exportComplexPdbTitle'),
+                sub: t('exportComplexPdbSub', { rank: activePose.rank, score: activePose.score.toFixed(2) }),
                 action: () => exportFromEndpoint('/api/export/pdb', {
                     kind: 'complex',
                     filename: `${pSlug}-${lSlug}-complex.pdb`,
@@ -1939,8 +1986,8 @@ function buildExportMenuItems() {
                 }, `${pSlug}-${lSlug}-complex.pdb`, 'chemical/x-pdb;charset=utf-8'),
             });
             items.push({
-                title: `Export All ${activeDockResult.poses.length} Poses (.sdf)`,
-                sub: 'Multi-pose docked ligands with docking scores',
+                title: t('exportPosesSdfTitle', { count: activeDockResult.poses.length }),
+                sub: t('exportPosesSdfSub'),
                 action: () => exportFromEndpoint('/api/export/sdf', {
                     filename: `${pSlug}-${lSlug}-poses.sdf`,
                     records: activeDockResult.poses.map((pose) => ({
@@ -1961,8 +2008,8 @@ function buildExportMenuItems() {
         }
 
         items.push({
-            title: hasDock ? 'Export Protein Only (.pdb)' : 'Export Protein (.pdb)',
-            sub: 'Full receptor PDB structure (PyMOL / ChimeraX)',
+            title: hasDock ? t('exportProteinOnlyPdb') : t('exportProteinPdb'),
+            sub: t('exportProteinPdbSub'),
             action: () => exportFromEndpoint('/api/export/pdb', {
                 kind: 'protein',
                 filename: `${pSlug}.pdb`,
@@ -1973,8 +2020,8 @@ function buildExportMenuItems() {
         });
 
         items.push({
-            title: 'Export Sequence (.fasta)',
-            sub: `Amino acid sequence (${activeProteinData.stats?.length || 0} aa)`,
+            title: t('exportFastaTitle'),
+            sub: t('exportFastaSub', { len: activeProteinData.stats?.length || 0 }),
             action: () => {
                 const header = activeProteinData.header?.startsWith('>')
                     ? activeProteinData.header
@@ -2007,7 +2054,7 @@ function renderHistoryPills() {
         clearHistoryBtn.style.display = 'none';
         const hint = document.createElement('span');
         hint.className = 'history-empty';
-        hint.textContent = 'Express/SQLite server unavailable (run npm start to enable history)';
+        hint.textContent = t('historyUnavailable');
         historyContainer.appendChild(hint);
         return;
     }
@@ -2016,7 +2063,7 @@ function renderHistoryPills() {
         clearHistoryBtn.style.display = 'none';
         const empty = document.createElement('span');
         empty.className = 'history-empty';
-        empty.textContent = 'No search history yet — enter an IUPAC name above to generate a 3D molecule';
+        empty.textContent = t('historyEmpty');
         historyContainer.appendChild(empty);
         return;
     }
@@ -2030,7 +2077,7 @@ function renderHistoryPills() {
         if (item.smiles === activeSmiles) {
             pill.classList.add('active');
         }
-        pill.title = `${displayTitle} · SMILES: ${item.smiles}${item.searchCount > 1 ? ` (searched ${item.searchCount}×)` : ''}`;
+        pill.title = `${displayTitle} · SMILES: ${item.smiles}${item.searchCount > 1 ? ` (${t('searchedTimes', { count: item.searchCount })})` : ''}`;
 
         const mainBtn = document.createElement('button');
         mainBtn.type = 'button';
@@ -2059,8 +2106,8 @@ function renderHistoryPills() {
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'history-pill-del';
-        delBtn.title = 'Remove from history';
-        delBtn.setAttribute('aria-label', `Remove ${displayTitle} from history`);
+        delBtn.title = t('removeFromHistory');
+        delBtn.setAttribute('aria-label', `${t('removeFromHistory')}: ${displayTitle}`);
         delBtn.textContent = '×';
         delBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -2212,6 +2259,16 @@ colorButtons.forEach((btn) => {
     });
 });
 
+// Export menu translations + Language switcher binding
+langButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+        const nextLang = btn.dataset.lang;
+        if (nextLang === getLanguage()) return;
+        setLanguage(nextLang);
+        refreshAllVisibleTranslations();
+    });
+});
+
 // Export Dropdown interactions
 exportMenuBtn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -2329,6 +2386,8 @@ function hydrateInitialHistory() {
 
 // Boot
 async function boot() {
+    initLanguage();
+    applyStaticTranslations();
     initFastaSamples();
     fetchGeminiModelsConfig();
     const hydrated = hydrateInitialHistory();

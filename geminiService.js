@@ -159,7 +159,8 @@ export async function fetchAvailableGeminiModels() {
  * Builds the pre-built structured scientific prompt populated with Protein, Ligand, Pose,
  * and Pocket Interactions data.
  */
-export function buildDockingSummaryPrompt({ protein = {}, ligand = {}, docking = {}, pose = {} }) {
+export function buildDockingSummaryPrompt({ protein = {}, ligand = {}, docking = {}, pose = {}, lang = 'en' }) {
+    const isThai = lang === 'th';
     const interactions = Array.isArray(pose.interactions) ? pose.interactions : [];
     const contactResidues = Array.isArray(pose.contactResidues) ? pose.contactResidues : [];
     const counts = pose.counts || { hbond: 0, saltBridge: 0, hydrophobic: 0 };
@@ -175,6 +176,23 @@ export function buildDockingSummaryPrompt({ protein = {}, ligand = {}, docking =
             .map((r) => `- ${r.residueLabel} (Chain ${r.chainId || 'A'}): min distance ${r.minDist} Å, interactions: ${r.types?.length ? r.types.join(', ') : 'steric contact'}`)
             .join('\n')
         : 'No close contact residues listed.';
+
+    const outputSection = isThai
+        ? [
+            '=== REQUIRED OUTPUT FORMAT (Markdown, concise & scientific, in Thai) ===',
+            'LANGUAGE REQUIREMENT: กรุณาเขียนคำตอบทั้งหมดเป็นภาษาไทยที่กระชับ ชัดเจน และถูกต้องตามหลักชีววิทยาโครงสร้างและเภสัชเคมี (สามารถคงชื่อเฉพาะทางเคมี, รหัสกรดอะมิโน เช่น ASP114, PHE389, ชื่อ SMILES และหน่วย เช่น Å, kcal/mol เป็นภาษาอังกฤษได้)',
+            'FORMATTING RULE: Do NOT use LaTeX, TeX, or dollar-sign math syntax (never use $...$, $$...$$, \\text{}, \\mathrm{}, \\Delta, _ or ^). Write all chemical groups, ions, Greek letters, and units in clean plain Unicode text instead (e.g., R-NH₃⁺, COO⁻, ΔG, α, β, π-π stacking, Å, kcal/mol).',
+            '1. **ภาพรวมการยึดจับ (Overall Binding Summary)**: สรุปสั้น ๆ 2–3 ประโยคว่าลิแกนด์วางตัวในโพรงจับได้ดีเพียงใด แรงยึดจับหลักคืออะไร และคะแนนที่ได้สื่อถึงอะไร',
+            '2. **รายละเอียดอันตรกิริยาในโพรงจับ (Pocket Interaction Breakdown)**: อธิบายแต่ละอันตรกิริยาที่ตรวจพบ (แยกตามกรดอะมิโนหรือกลุ่มแรง) ว่ากรดอะมิโนนั้นทำหน้าที่ทางเคมีอย่างไร (เช่น ตัวยึดประจุไฟฟ้า, H-bond donor/acceptor, โพรงไฮโดรโฟบิก/อะโรมาติก) และระยะทางที่วัดได้ (Å) บ่งบอกความแข็งแรงอย่างไร',
+            '3. **ข้อสังเกตทางเภสัชวิทยาและข้อจำกัด (Key Takeaways & Limitations)**: เน้นกรดอะมิโนหลักที่สำคัญต่อการยึดจับ (ระบุหากตรงกับตำแหน่งอนุรักษ์ที่รู้จักในตัวรับชนิดนี้) และกล่าวถึงข้อจำกัดสั้น ๆ เช่น การประมาณการเบื้องต้นหรือโครงสร้างโปรตีนแบบไม่ยืดหยุ่น',
+        ]
+        : [
+            '=== REQUIRED OUTPUT FORMAT (Markdown, concise & scientific, in English) ===',
+            'FORMATTING RULE: Do NOT use LaTeX, TeX, or dollar-sign math syntax (never use $...$, $$...$$, \\text{}, \\mathrm{}, \\Delta, _ or ^). Write all chemical groups, ions, Greek letters, and units in clean plain Unicode text instead (e.g., R-NH₃⁺, COO⁻, ΔG, α, β, π-π stacking, Å, kcal/mol).',
+            '1. **Overall Binding Summary**: 2–3 sentences summarizing how well the ligand fits this binding pocket, the dominant stabilizing forces, and what the score indicates.',
+            '2. **Pocket Interaction Breakdown**: For each detected interaction (grouped or per residue), explain in plain scientific language what chemical role that residue plays (e.g., electrostatic anchor, H-bond donor/acceptor, hydrophobic/aromatic cage) and what the measured distance (Å) implies about its strength.',
+            '3. **Key Pharmacological Takeaways & Limitations**: Highlight the most critical anchoring residue(s) (noting any known conserved receptor motifs if recognized) and briefly state key limitations (e.g., rigid-receptor/preliminary heuristic estimate vs experimental binding affinity).',
+        ];
 
     return [
         'You are an expert structural biologist and medicinal chemist.',
@@ -206,11 +224,7 @@ export function buildDockingSummaryPrompt({ protein = {}, ligand = {}, docking =
         '=== SURROUNDING POCKET RESIDUES ===',
         residuesBlock,
         '',
-        '=== REQUIRED OUTPUT FORMAT (Markdown, concise & scientific, in English) ===',
-        'FORMATTING RULE: Do NOT use LaTeX, TeX, or dollar-sign math syntax (never use $...$, $$...$$, \\text{}, \\mathrm{}, \\Delta, _ or ^). Write all chemical groups, ions, Greek letters, and units in clean plain Unicode text instead (e.g., R-NH₃⁺, COO⁻, ΔG, α, β, π-π stacking, Å, kcal/mol).',
-        '1. **Overall Binding Summary**: 2–3 sentences summarizing how well the ligand fits this binding pocket, the dominant stabilizing forces, and what the score indicates.',
-        '2. **Pocket Interaction Breakdown**: For each detected interaction (grouped or per residue), explain in plain scientific language what chemical role that residue plays (e.g., electrostatic anchor, H-bond donor/acceptor, hydrophobic/aromatic cage) and what the measured distance (Å) implies about its strength.',
-        '3. **Key Pharmacological Takeaways & Limitations**: Highlight the most critical anchoring residue(s) (noting any known conserved receptor motifs if recognized) and briefly state key limitations (e.g., rigid-receptor/preliminary heuristic estimate vs experimental binding affinity).',
+        ...outputSection,
     ].join('\n');
 }
 
@@ -294,7 +308,7 @@ export function cleanLatexFormatting(text) {
 /**
  * Calls the Gemini REST API with the pre-built docking interaction summary prompt.
  */
-export async function generateDockingAISummary({ model, protein, ligand, docking, pose }) {
+export async function generateDockingAISummary({ model, protein, ligand, docking, pose, lang = 'en' }) {
     const apiKey = getGeminiApiKey();
     if (!apiKey || apiKey === 'your_gemini_api_key_here') {
         const err = new Error('GEMINI_API_KEY is not configured. Please add your key to .env and try again.');
@@ -309,7 +323,7 @@ export async function generateDockingAISummary({ model, protein, ligand, docking
         throw err;
     }
 
-    const prompt = buildDockingSummaryPrompt({ protein, ligand, docking, pose });
+    const prompt = buildDockingSummaryPrompt({ protein, ligand, docking, pose, lang });
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(chosenModel)}:generateContent`;
 
     const res = await fetch(endpoint, {
