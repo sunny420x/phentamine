@@ -38,6 +38,7 @@ export class MoleculeRenderer3D {
         this.bondEntries = [];
         this.labelEntries = [];
         this.dockingLabelEntries = [];
+        this.dockingLigandLabelEntries = [];
         this.proteinPickMeshes = [];
         this.proteinHoverMarker = null;
         this.activeDockedPose = null;
@@ -411,6 +412,11 @@ export class MoleculeRenderer3D {
                 this.labelsContainer.appendChild(dl.el);
             }
         }
+        if (this.labelsContainer && this.dockingLigandLabelEntries.length > 0) {
+            for (const dl of this.dockingLigandLabelEntries) {
+                this.labelsContainer.appendChild(dl.el);
+            }
+        }
     }
 
     // --- 3D Molecular Docking Complex Visualization ---
@@ -446,6 +452,10 @@ export class MoleculeRenderer3D {
             dl.el.remove();
         }
         this.dockingLabelEntries = [];
+        for (const dl of this.dockingLigandLabelEntries) {
+            dl.el.remove();
+        }
+        this.dockingLigandLabelEntries = [];
         this.activeDockedPose = null;
         if (!silentCenter) {
             this._setLigandCentered(false);
@@ -485,6 +495,22 @@ export class MoleculeRenderer3D {
             mesh.position.set(atom.position.x, atom.position.y, atom.position.z);
             mesh.scale.setScalar(r);
             this.dockingGroup.add(mesh);
+
+            // Docked ligand element floating label (toggled with Labels button)
+            if (this.labelsContainer) {
+                const el = document.createElement('div');
+                el.className = `atom-label atom-el-${atom.element.toLowerCase()}`;
+                const chargeStr = formatCharge(atom.charge);
+                el.textContent = `${atom.element}${chargeStr}`;
+                el.style.display = this.showLabels ? 'flex' : 'none';
+                this.labelsContainer.appendChild(el);
+                this.dockingLigandLabelEntries.push({
+                    el,
+                    isHydrogen: atom.element === 'H',
+                    worldPos: new THREE.Vector3(atom.position.x, atom.position.y, atom.position.z),
+                    radius: r,
+                });
+            }
         }
 
         // 2. Render Docked Ligand Bonds (skipped in space-filling; thicker in stick mode)
@@ -1204,6 +1230,10 @@ export class MoleculeRenderer3D {
             const visible = this.showLabels && (this.showHydrogens || !lbl.isHydrogen);
             lbl.el.style.display = visible ? 'flex' : 'none';
         }
+        for (const lbl of this.dockingLigandLabelEntries) {
+            const visible = this.showLabels && (this.showHydrogens || !lbl.isHydrogen);
+            lbl.el.style.display = visible ? 'flex' : 'none';
+        }
     }
 
     /**
@@ -1264,6 +1294,27 @@ export class MoleculeRenderer3D {
 
         if (this.showLabels && this.labelEntries.length > 0) {
             for (const lbl of this.labelEntries) {
+                if (!this.showHydrogens && lbl.isHydrogen) continue;
+                temp.copy(lbl.worldPos);
+                const toCam = new THREE.Vector3().subVectors(this.camera.position, temp).normalize();
+                temp.addScaledVector(toCam, lbl.radius * 0.85);
+                temp.project(this.camera);
+
+                if (temp.z > 1) {
+                    lbl.el.style.opacity = '0';
+                    continue;
+                }
+
+                const x = (temp.x * 0.5 + 0.5) * width;
+                const y = (-temp.y * 0.5 + 0.5) * height;
+                lbl.el.style.opacity = '1';
+                lbl.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+            }
+        }
+
+        // Docked ligand atom element labels (shown when Labels toggle is ON)
+        if (this.showLabels && this.dockingLigandLabelEntries.length > 0) {
+            for (const lbl of this.dockingLigandLabelEntries) {
                 if (!this.showHydrogens && lbl.isHydrogen) continue;
                 temp.copy(lbl.worldPos);
                 const toCam = new THREE.Vector3().subVectors(this.camera.position, temp).normalize();

@@ -2371,7 +2371,7 @@ html, body {
 /* Database Library Modal */
 .library-modal {
     width: 100%;
-    max-width: 700px;
+    max-width: 1200px;
     max-height: 82vh;
     border-radius: var(--radius-lg);
     padding: 18px;
