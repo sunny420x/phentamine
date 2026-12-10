@@ -458,6 +458,32 @@ export async function getProteinLibraryItem(id) {
     }
 }
 
+export async function getProteinLibraryItemBySeqHash(seqHash) {
+    const clean = String(seqHash || '').trim();
+    if (!clean) return null;
+    const db = await getPool();
+    const [rows] = await db.query(
+        `SELECT id, seq_hash, payload_json
+         FROM protein_library
+         WHERE seq_hash = ?
+         LIMIT 1`,
+        [clean]
+    );
+    const row = rows[0];
+    if (row) {
+        try {
+            const payload = JSON.parse(row.payload_json);
+            return {
+                ...payload,
+                libraryId: Number(row.id),
+            };
+        } catch {
+            // Fall through to protein_cache
+        }
+    }
+    return getProteinCache(clean);
+}
+
 export async function deleteProteinLibraryItem(id) {
     const db = await getPool();
     const [result] = await db.query('DELETE FROM protein_library WHERE id = ?', [id]);

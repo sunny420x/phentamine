@@ -20,6 +20,7 @@ import {
     listProteinLibrary,
     upsertProteinLibrary,
     getProteinLibraryItem,
+    getProteinLibraryItemBySeqHash,
     deleteProteinLibraryItem,
 } from './db.js';
 import { computeMoleculeInfo } from './js/chemistry.js';
@@ -682,12 +683,17 @@ export function createApp() {
     });
 
     app.get('/api/library/proteins/:id', async (req, res) => {
-        const id = Number.parseInt(req.params.id, 10);
-        if (!Number.isInteger(id) || String(id) !== req.params.id) {
+        const raw = String(req.params.id || '').trim();
+        let protein = null;
+
+        if (/^\d+$/.test(raw)) {
+            protein = await getProteinLibraryItem(Number.parseInt(raw, 10));
+        } else if (/^[a-f0-9]{12,64}$/i.test(raw)) {
+            protein = await getProteinLibraryItemBySeqHash(raw);
+        } else {
             return res.status(400).json({ error: 'Invalid protein library ID' });
         }
 
-        const protein = await getProteinLibraryItem(id);
         if (!protein) {
             return res.status(404).json({ error: 'Protein not found in library' });
         }

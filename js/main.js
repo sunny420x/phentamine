@@ -15,6 +15,7 @@ import { parseSMILES } from './smilesParser.js';
 import { generate3DCoordinates } from './layout3d.js';
 import { MoleculeRenderer3D } from './renderer3d.js';
 import { initLanguage, getLanguage, setLanguage, t, translatePotencyTier } from './i18n.js';
+import { serializeAppStateToParams, parseAppStateFromSearch } from './urlState.js';
 
 // DOM Elements
 const canvas = document.getElementById('mainCanvas');
@@ -138,6 +139,9 @@ let currentViewKind = 'molecule'; // 'molecule' | 'protein'
 let showHydrogens = true;
 let showLabels = false;
 let autoRotate = false;
+let currentDisplayMode = 'ball-and-stick';
+let currentProteinColor = 'spectrum';
+let isRestoringFromUrl = false;
 let activeSmiles = null;
 let activeMolecule3D = null;
 let activeMoleculeMeta = null;
@@ -1080,6 +1084,7 @@ function renderProteinDockingTab(protein) {
         aiBtn.addEventListener('click', () => {
             activeProteinTab = 'summary';
             renderProteinRightPanel(protein);
+            syncUrlState({ replace: false });
         });
 
         const reDockBtn = document.createElement('button');
@@ -1107,6 +1112,7 @@ function renderProteinDockingTab(protein) {
             renderer.clearDockedPose();
             renderer.frameProtein(true);
             renderProteinDockingTab(protein);
+            syncUrlState({ replace: true });
         });
 
         actRow.appendChild(focusBtn);
@@ -1137,6 +1143,7 @@ function renderProteinDockingTab(protein) {
                 activeDockPoseIdx = idx;
                 renderer.setDockedPose(pose, { focusPocket: false });
                 renderProteinDockingTab(protein);
+                syncUrlState({ replace: true });
             });
             posesList.appendChild(pBtn);
         });
@@ -1388,6 +1395,7 @@ async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName 
             renderer.setDockedPose(data.poses[0], { focusPocket: !hadPreviousDock });
         }
         setReceptorStatus(null);
+        syncUrlState({ replace: false });
     } catch (err) {
         activeDockNotice = { text: err.message || t('dockFailed'), isError: true };
         setReceptorStatus(activeDockNotice.text, { isError: true });
@@ -1424,6 +1432,7 @@ function selectScreenedLigand(entry) {
     renderer.setDockedPose(entry.poses[0], { focusPocket: false });
     renderScreeningLeaderboard();
     renderProteinRightPanel(activeProteinData);
+    syncUrlState({ replace: false });
 }
 
 function renderScreeningLeaderboard() {
@@ -1550,6 +1559,7 @@ async function runBatchScreeningRequest(rawText) {
         if (topHit?.poses?.length > 0) {
             renderer.setDockedPose(topHit.poses[0], { focusPocket: true });
         }
+        syncUrlState({ replace: false });
 
         if (data.errors && data.errors.length > 0) {
             const failedList = data.errors.map((e) => e.query).join(', ');
@@ -1971,7 +1981,7 @@ async function loadProteinFASTA(fastaText, { recordIndex = 0, forceRefresh = fal
     }
 }
 
-function applyImportedProtein(data, rawFastaText = null) {
+function applyImportedProtein(data, rawFastaText = null, { skipUrlSync = false, replaceUrl = false } = {}) {
     if (receptorAbortController) {
         receptorAbortController.abort();
     }
@@ -1986,6 +1996,7 @@ function applyImportedProtein(data, rawFastaText = null) {
     renderHistoryPills();
 
     const chosenScheme = renderer.setProtein(data, true);
+    currentProteinColor = chosenScheme;
     colorButtons.forEach((b) => b.classList.toggle('active', b.dataset.color === chosenScheme));
     updateProteinInfoPanel(data);
 
@@ -2005,6 +2016,9 @@ function applyImportedProtein(data, rawFastaText = null) {
     }
 
     renderProteinRightPanel(data);
+    if (!skipUrlSync) {
+        syncUrlState({ replace: replaceUrl });
+    }
 }
 
 function applyImportedMolecule(data) {
@@ -2044,6 +2058,7 @@ function applyImportedMolecule(data) {
         setReceptorStatus('Imported 3D file has no SMILES tag for ChEMBL lookup.');
     }
     renderHistoryPills();
+    syncUrlState({ replace: false });
 }
 
 async function importStructureUnified(content, filename = '') {
@@ -2807,7 +2822,10 @@ function renderHistoryPills() {
     }
 }
 
-async function renderFromSmiles(smilesStr, { iupacName = null, name = null, source = null, recordHistory = false } = {}) {
+async function renderFromSmiles(
+    smilesStr,
+    { iupacName = null, name = null, source = null, recordHistory = false, skipUrlSync = false, replaceUrl = false } = {}
+) {
     const parsed = parseSMILES(smilesStr);
     const molecule3D = generate3DCoordinates(parsed);
     const info = computeMoleculeInfo(molecule3D);
@@ -2838,7 +2856,11 @@ async function renderFromSmiles(smilesStr, { iupacName = null, name = null, sour
         source,
     });
 
-    // Fetch human receptor affinity profile asynchronously (PubChem -> ChEMBL + SQLite cache)
+    if (!skipUrlSync) {
+        syncUrlState({ replace: replaceUrl });
+    }
+
+    // Fetch human receptor affinity profile asynchronously (PubChem -> ChEMBL + DB cache)
     loadReceptorAffinity(parsed.smiles, { forceRefresh: false });
 
     if (recordHistory) {
@@ -2853,7 +2875,7 @@ async function renderFromSmiles(smilesStr, { iupacName = null, name = null, sour
     }
 }
 
-async function searchByIUPAC(rawQuery) {
+async function searchByIUPAC(rawQuery, { skipUrlSync = false, replaceUrl = false } = {}) {
     const query = (rawQuery || '').trim();
     if (!query) {
         showError('Please enter an IUPAC name, e.g. 2-acetoxybenzoic acid or propan-2-ol');
@@ -2870,11 +2892,216 @@ async function searchByIUPAC(rawQuery) {
             name: query,
             source: resolved.source,
             recordHistory: true,
+            skipUrlSync,
+            replaceUrl,
         });
     } catch (err) {
         showError(err.message || 'Unable to convert IUPAC name to 3D structure');
     } finally {
         setLoadingState(false);
+    }
+}
+
+// --- URL Query-Param History State (Shareable Links, Reload Persistence & Browser Back/Forward) ---
+
+function syncUrlState({ replace = false } = {}) {
+    if (isRestoringFromUrl || typeof window === 'undefined' || !window.history) return;
+
+    const params = serializeAppStateToParams({
+        view: currentViewKind,
+        protein: activeProteinData?.seqHash || null,
+        tab: activeProteinTab,
+        color: currentProteinColor,
+        dock: activeDockResult?.ligandSmiles || null,
+        pose: activeDockResult ? activeDockPoseIdx + 1 : 1,
+        screening: screeningResults.map((r) => ({
+            smiles: r.ligandSmiles,
+            name: r.ligandName,
+        })),
+        smiles: activeSmiles,
+        name: activeMoleculeMeta?.iupacName || activeMoleculeMeta?.name || null,
+        mode: currentDisplayMode,
+        showHydrogens,
+        showLabels,
+    });
+
+    const qs = params.toString();
+    const targetSearch = qs ? `?${qs}` : '';
+    if (window.location.search === targetSearch) return;
+
+    const nextUrl = `${window.location.pathname}${targetSearch}`;
+    try {
+        if (replace) {
+            window.history.replaceState({ qs }, '', nextUrl);
+        } else {
+            window.history.pushState({ qs }, '', nextUrl);
+        }
+    } catch {
+        // Ignore history API errors in restricted contexts
+    }
+}
+
+function applyDisplayPreferencesFromUrl(state) {
+    if (state.mode && state.mode !== currentDisplayMode) {
+        currentDisplayMode = state.mode;
+        modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === state.mode));
+        renderer.setDisplayMode(state.mode);
+    }
+    if (state.showHydrogens !== showHydrogens) {
+        showHydrogens = state.showHydrogens;
+        toggleHydrogenBtn.classList.toggle('active', showHydrogens);
+        renderer.setShowHydrogens(showHydrogens);
+    }
+    if (state.showLabels !== showLabels) {
+        showLabels = state.showLabels;
+        toggleLabelsBtn.classList.toggle('active', showLabels);
+        renderer.setShowLabels(showLabels);
+    }
+}
+
+async function restoreStateFromUrl({ isPopState = false } = {}) {
+    const state = parseAppStateFromSearch(window.location.search);
+    if (!state.hasState) return false;
+
+    isRestoringFromUrl = true;
+    try {
+        applyDisplayPreferencesFromUrl(state);
+
+        if (state.protein) {
+            const sameProtein = currentViewKind === 'protein' && activeProteinData?.seqHash === state.protein;
+
+            if (!sameProtein) {
+                const res = await fetch(`/api/library/proteins/${encodeURIComponent(state.protein)}`, { cache: 'no-store' });
+                if (!res.ok) {
+                    return false;
+                }
+                const proteinData = await res.json();
+                const rawFasta = proteinData.sequence
+                    ? `${proteinData.header?.startsWith('>') ? proteinData.header : `>${proteinData.header || proteinData.name || 'Protein'}`}\n${proteinData.sequence}`
+                    : null;
+                applyImportedProtein(proteinData, rawFasta, { skipUrlSync: true });
+            }
+
+            if (state.color && state.color !== currentProteinColor) {
+                currentProteinColor = state.color;
+                colorButtons.forEach((b) => b.classList.toggle('active', b.dataset.color === state.color));
+                renderer.setProteinColorScheme(state.color);
+            }
+
+            activeProteinTab = state.tab || 'docking';
+            if (activeProteinTab === 'summary') {
+                await fetchGeminiModelsConfig();
+            }
+
+            // Build combined screening list (all URL `screen` items + active `dock` if not already included)
+            const targetLigands = [...state.screening];
+            if (state.dock && !targetLigands.some((x) => x.smiles === state.dock)) {
+                const histHit = historyItems.find((h) => h.smiles === state.dock);
+                targetLigands.push({
+                    smiles: state.dock,
+                    ligandName: histHit?.iupacName || histHit?.name || state.dock,
+                });
+            }
+
+            if (targetLigands.length > 0 && activeProteinData) {
+                // Only fetch ligands not already loaded in current screeningResults (DB cache returns them instantaneously!)
+                const existingSmiles = new Set(screeningResults.map((r) => r.ligandSmiles));
+                const missing = targetLigands.filter((x) => !existingSmiles.has(x.smiles));
+
+                if (missing.length === 1) {
+                    try {
+                        const singleRes = await submitAndPollDockJob(
+                            {
+                                kind: 'single',
+                                smiles: missing[0].smiles,
+                                ligandName: missing[0].ligandName,
+                                seqHash: activeProteinData.seqHash,
+                                centerOffset: activeProteinData.structure?.centerOffset || { x: 0, y: 0, z: 0 },
+                                isAlphaFold: Boolean(activeProteinData.structure?.hasPlddt),
+                                fallbackStructure: activeProteinData.structure || null,
+                            },
+                            `Docking · ${missing[0].ligandName}`
+                        );
+                        if (singleRes?.poses?.length > 0) {
+                            upsertScreeningResult(singleRes);
+                        }
+                    } catch (err) {
+                        console.warn('Failed to restore docked ligand from URL:', err);
+                    }
+                } else if (missing.length > 1) {
+                    try {
+                        const batchRes = await submitAndPollDockJob(
+                            {
+                                kind: 'batch',
+                                items: missing,
+                                seqHash: activeProteinData.seqHash,
+                                centerOffset: activeProteinData.structure?.centerOffset || { x: 0, y: 0, z: 0 },
+                                isAlphaFold: Boolean(activeProteinData.structure?.hasPlddt),
+                                fallbackStructure: activeProteinData.structure || null,
+                            },
+                            `${t('batchTitle')} (${missing.length})`
+                        );
+                        for (const r of batchRes?.results || []) {
+                            upsertScreeningResult(r);
+                        }
+                    } catch (err) {
+                        console.warn('Failed to restore screening ranking from URL:', err);
+                    }
+                }
+
+                // Prune any ligands not in the URL when navigating via Back/Forward on the same protein
+                if (isPopState && sameProtein) {
+                    const allowed = new Set(targetLigands.map((x) => x.smiles));
+                    screeningResults = screeningResults
+                        .filter((r) => allowed.has(r.ligandSmiles))
+                        .sort((a, b) => a.bestScore - b.bestScore);
+                    screeningResults.forEach((r, idx) => { r.screenRank = idx + 1; });
+                }
+
+                const chosen = (state.dock && screeningResults.find((r) => r.ligandSmiles === state.dock))
+                    || screeningResults[0]
+                    || null;
+
+                if (chosen?.poses?.length > 0) {
+                    const safePoseIdx = Math.max(0, Math.min(chosen.poses.length - 1, state.pose - 1));
+                    activeDockResult = chosen;
+                    activeDockPoseIdx = safePoseIdx;
+                    renderer.setDockedPose(chosen.poses[safePoseIdx], { focusPocket: !sameProtein });
+                }
+            } else if (isPopState && sameProtein) {
+                screeningResults = [];
+                activeDockResult = null;
+                activeDockPoseIdx = 0;
+                renderer.clearDockedPose();
+            }
+
+            renderScreeningLeaderboard();
+            renderProteinRightPanel(activeProteinData);
+            return true;
+        }
+
+        if (state.smiles) {
+            await renderFromSmiles(state.smiles, {
+                iupacName: state.name || state.smiles,
+                name: state.name || null,
+                source: t('sqliteHistory'),
+                recordHistory: false,
+                skipUrlSync: true,
+            });
+            return true;
+        }
+
+        if (state.mol) {
+            await searchByIUPAC(state.mol, { skipUrlSync: true });
+            return true;
+        }
+
+        return false;
+    } catch (err) {
+        console.warn('Failed to restore state from URL:', err);
+        return false;
+    } finally {
+        isRestoringFromUrl = false;
     }
 }
 
@@ -2917,6 +3144,7 @@ clearScreeningBtn.addEventListener('click', () => {
     if (activeProteinData && currentViewKind === 'protein') {
         renderProteinRightPanel(activeProteinData);
     }
+    syncUrlState({ replace: true });
 });
 
 exportScreeningCsvBtn.addEventListener('click', exportScreeningCSV);
@@ -2935,6 +3163,7 @@ proteinTabButtons.forEach((btn) => {
         }
         if (activeProteinData && currentViewKind === 'protein') {
             renderProteinRightPanel(activeProteinData);
+            syncUrlState({ replace: false });
         }
     });
 });
@@ -2942,8 +3171,10 @@ proteinTabButtons.forEach((btn) => {
 colorButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
         const scheme = btn.dataset.color;
+        currentProteinColor = scheme;
         colorButtons.forEach((b) => b.classList.toggle('active', b === btn));
         renderer.setProteinColorScheme(scheme);
+        syncUrlState({ replace: true });
     });
 });
 
@@ -3079,12 +3310,14 @@ toggleHydrogenBtn.addEventListener('click', () => {
     showHydrogens = !showHydrogens;
     toggleHydrogenBtn.classList.toggle('active', showHydrogens);
     renderer.setShowHydrogens(showHydrogens);
+    syncUrlState({ replace: true });
 });
 
 toggleLabelsBtn.addEventListener('click', () => {
     showLabels = !showLabels;
     toggleLabelsBtn.classList.toggle('active', showLabels);
     renderer.setShowLabels(showLabels);
+    syncUrlState({ replace: true });
 });
 
 toggleRotateBtn.addEventListener('click', () => {
@@ -3100,9 +3333,15 @@ resetCameraBtn.addEventListener('click', () => {
 modeButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
         const mode = btn.dataset.mode;
+        currentDisplayMode = mode;
         modeButtons.forEach((b) => b.classList.toggle('active', b === btn));
         renderer.setDisplayMode(mode);
+        syncUrlState({ replace: true });
     });
+});
+
+window.addEventListener('popstate', () => {
+    restoreStateFromUrl({ isPopState: true });
 });
 
 // Hydrate SSR history injected by EJS
@@ -3132,13 +3371,21 @@ async function boot() {
     if (!hydrated) {
         await fetchHistory();
     }
+
+    // Restore full state from URL query params (shared link or browser refresh)
+    const restored = await restoreStateFromUrl({ isPopState: false });
+    if (restored) {
+        return;
+    }
+
     if (historyItems.length > 0) {
         const latest = historyItems[0];
         renderFromSmiles(latest.smiles, {
             iupacName: latest.iupacName || latest.name || latest.smiles,
             name: latest.name,
-            source: 'SQLite History',
+            source: t('sqliteHistory'),
             recordHistory: false,
+            replaceUrl: true,
         });
     } else {
         renderFromSmiles(DEFAULT_STARTER.smiles, {
@@ -3146,6 +3393,7 @@ async function boot() {
             name: DEFAULT_STARTER.name,
             source: DEFAULT_STARTER.source,
             recordHistory: false,
+            replaceUrl: true,
         });
     }
 }
