@@ -2390,6 +2390,30 @@ html, body {
     color: var(--text-secondary);
 }
 
+.library-card-dock {
+    width: 30px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-left: 1px solid rgba(148, 163, 184, 0.12);
+    background: transparent;
+    color: #38bdf8;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.14s ease, color 0.14s ease;
+}
+
+.library-card-dock svg {
+    width: 15px;
+    height: 15px;
+}
+
+.library-card-dock:hover {
+    background: rgba(56, 189, 248, 0.18);
+    color: #bae6fd;
+}
+
 .library-card-del {
     width: 30px;
     border: none;

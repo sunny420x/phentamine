@@ -2121,6 +2121,34 @@ function renderLibraryModal() {
             });
 
             card.appendChild(mainBtn);
+            if (currentViewKind === 'protein' && activeProteinData) {
+                const dockBtn = document.createElement('button');
+                dockBtn.type = 'button';
+                dockBtn.className = 'library-card-dock';
+                dockBtn.title = t('libraryDockMolecule');
+                dockBtn.setAttribute('aria-label', `${t('libraryDockMolecule')}: ${displayTitle}`);
+                dockBtn.innerHTML = `
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M12 19V5"></path>
+                        <polyline points="5 12 12 5 19 12"></polyline>
+                    </svg>
+                `;
+                dockBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    closeLibraryModal();
+                    activeProteinTab = 'docking';
+                    if (receptorPanel.classList.contains('collapsed')) {
+                        receptorPanel.classList.remove('collapsed');
+                        toggleReceptorPanelBtn.textContent = '−';
+                    }
+                    renderProteinRightPanel(activeProteinData);
+                    runDockingRequest({
+                        smiles: item.smiles,
+                        ligandName: displayTitle,
+                    });
+                });
+                card.appendChild(dockBtn);
+            }
             card.appendChild(delBtn);
             libraryItemsGrid.appendChild(card);
         }
