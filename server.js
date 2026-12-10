@@ -22,6 +22,9 @@ import {
     getProteinLibraryItem,
     getProteinLibraryItemBySeqHash,
     deleteProteinLibraryItem,
+    createOrGetSharedState,
+    getSharedState,
+    pruneStaleSharedStates,
 } from './db.js';
 import { computeMoleculeInfo } from './js/chemistry.js';
 import { resolveIUPACToSMILES } from './iupacResolver.js';
@@ -882,6 +885,86 @@ export function createApp() {
         return res.json({ deleted: true, id });
     });
 
+    // --- Share Short Link REST API (MariaDB content-hash deduplicated + 90-day LRU TTL) ---
+
+    function sanitizeSharedStateInput(raw) {
+        if (!raw || typeof raw !== 'object') return null;
+        const VALID_TABS = new Set(['docking', 'summary', 'sequence']);
+        const VALID_MODES = new Set(['ball-and-stick', 'space-filling', 'stick']);
+        const VALID_COLORS = new Set(['spectrum', 'plddt', 'secondary']);
+
+        const view = raw.view === 'protein' && raw.protein ? 'protein' : 'molecule';
+        const out = { view };
+
+        if (view === 'protein') {
+            const protein = String(raw.protein || '').trim().slice(0, 80);
+            if (!protein) return null;
+            out.protein = protein;
+            if (VALID_TABS.has(raw.tab) && raw.tab !== 'docking') out.tab = raw.tab;
+            if (VALID_COLORS.has(raw.color) && raw.color !== 'spectrum') out.color = raw.color;
+            if (typeof raw.dock === 'string' && raw.dock.trim()) {
+                out.dock = raw.dock.trim().slice(0, 1024);
+                const p = Number.parseInt(raw.pose, 10);
+                if (Number.isInteger(p) && p > 1 && p <= 50) out.pose = p;
+                if (VALID_MODES.has(raw.ligandMode) && raw.ligandMode !== 'ball-and-stick') {
+                    out.ligandMode = raw.ligandMode;
+                }
+            }
+            if (Array.isArray(raw.screening) && raw.screening.length > 0) {
+                const seen = new Set();
+                const list = [];
+                for (const item of raw.screening.slice(0, 20)) {
+                    const smi = String(item?.smiles || item?.ligandSmiles || '').trim().slice(0, 1024);
+                    if (!smi || seen.has(smi)) continue;
+                    seen.add(smi);
+                    const nm = String(item?.name || item?.ligandName || '').trim().slice(0, 240);
+                    list.push(nm && nm !== smi ? { smiles: smi, name: nm } : { smiles: smi });
+                }
+                if (list.length > 0) out.screening = list;
+            }
+        } else {
+            const smiles = String(raw.smiles || '').trim().slice(0, 1024);
+            if (!smiles) return null;
+            out.smiles = smiles;
+            if (typeof raw.name === 'string' && raw.name.trim() && raw.name.trim() !== smiles) {
+                out.name = raw.name.trim().slice(0, 240);
+            }
+            if (raw.showHydrogens === false) out.showHydrogens = false;
+        }
+
+        if (VALID_MODES.has(raw.mode) && raw.mode !== 'ball-and-stick') out.mode = raw.mode;
+        if (raw.showLabels === true) out.showLabels = true;
+        return out;
+    }
+
+    app.post('/api/share', async (req, res) => {
+        const cleanState = sanitizeSharedStateInput(req.body?.state || req.body);
+        if (!cleanState) {
+            return res.status(400).json({ error: 'A valid molecule or protein state is required to share' });
+        }
+        try {
+            const { shortId } = await createOrGetSharedState(cleanState);
+            const pathStr = `/?s=${shortId}`;
+            res.set('Cache-Control', 'no-store');
+            return res.status(201).json({ shortId, path: pathStr });
+        } catch (err) {
+            return res.status(400).json({ error: err?.message || 'Unable to create short share link' });
+        }
+    });
+
+    app.get('/api/share/:shortId', async (req, res) => {
+        const shortId = String(req.params.shortId || '').trim();
+        if (!/^[a-zA-Z0-9_-]{6,16}$/.test(shortId)) {
+            return res.status(400).json({ error: 'Invalid short link ID' });
+        }
+        const record = await getSharedState(shortId);
+        if (!record) {
+            return res.status(404).json({ error: 'Shared link not found or expired' });
+        }
+        res.set('Cache-Control', 'no-store');
+        return res.json(record);
+    });
+
     // Global API error handler (malformed JSON & unexpected DB errors)
     app.use((err, req, res, next) => {
         if (err?.type === 'entity.parse.failed') {
@@ -914,6 +997,16 @@ if (isMainModule) {
         console.log(
             `[DB] Connected to MariaDB/MySQL ${config.host}:${config.port}/${config.database} (schema v${migrations.latestVersion}, ${appliedNote})`
         );
+        const shareTtlDays = Number.parseInt(process.env.SHARE_TTL_DAYS || '90', 10) || 90;
+        pruneStaleSharedStates(shareTtlDays)
+            .then((n) => {
+                if (n > 0) console.log(`[DB] Pruned ${n} expired shared link(s) older than ${shareTtlDays} days`);
+            })
+            .catch(() => {});
+        const pruneInterval = setInterval(() => {
+            pruneStaleSharedStates(shareTtlDays).catch(() => {});
+        }, 6 * 60 * 60 * 1000);
+        if (typeof pruneInterval.unref === 'function') pruneInterval.unref();
     } catch (err) {
         console.error('[DB] Failed to initialize MariaDB/MySQL or run migrations:', err?.message || err);
         process.exit(1);

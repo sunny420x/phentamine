@@ -131,6 +131,21 @@ export const MIGRATIONS = [
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
         ],
     },
+    {
+        version: 6,
+        name: '006_create_shared_states',
+        statements: [
+            `CREATE TABLE IF NOT EXISTS shared_states (
+                short_id VARCHAR(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                state_json LONGTEXT NOT NULL,
+                hit_count INT UNSIGNED NOT NULL DEFAULT 1,
+                created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                last_accessed_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                PRIMARY KEY (short_id),
+                KEY idx_shared_states_accessed (last_accessed_at)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+        ],
+    },
 ];
 
 function computeMigrationChecksum(migration) {

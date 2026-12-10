@@ -15,7 +15,11 @@ import { parseSMILES } from './smilesParser.js';
 import { generate3DCoordinates } from './layout3d.js';
 import { MoleculeRenderer3D } from './renderer3d.js';
 import { initLanguage, getLanguage, setLanguage, t, translatePotencyTier } from './i18n.js';
-import { serializeAppStateToParams, parseAppStateFromSearch } from './urlState.js';
+import {
+    compressStateToToken,
+    serializeStateToSmartSearch,
+    resolveAppStateFromSearch,
+} from './urlState.js';
 import { initTheme, toggleTheme, updateThemeToggleButton, watchSystemTheme } from './theme.js';
 
 // DOM Elements
@@ -109,6 +113,8 @@ const openLibraryBtn = document.getElementById('openLibraryBtn');
 const openFastaBtn = document.getElementById('openFastaBtn');
 const exportMenuBtn = document.getElementById('exportMenuBtn');
 const exportMenu = document.getElementById('exportMenu');
+const shareLinkBtn = document.getElementById('shareLinkBtn');
+const shareLinkLabel = document.getElementById('shareLinkLabel');
 const langButtons = document.querySelectorAll('.lang-btn');
 const themeToggleBtn = document.getElementById('themeToggleBtn');
 const fastaModalBackdrop = document.getElementById('fastaModalBackdrop');
@@ -164,6 +170,8 @@ let currentDisplayMode = 'ball-and-stick';
 let currentLigandMode = 'ball-and-stick';
 let currentProteinColor = 'spectrum';
 let isRestoringFromUrl = false;
+let urlSyncSeq = 0;
+let shareFeedbackTimer = null;
 let activeSmiles = null;
 let activeMolecule3D = null;
 let activeMoleculeMeta = null;
@@ -256,6 +264,7 @@ function applyStaticTranslations() {
     if (refreshLibraryBtn) refreshLibraryBtn.title = t('libraryRefreshTitle');
     if (focusLigandBtn) focusLigandBtn.title = t('centerLigandTitle');
     if (editActiveSmilesBtn) editActiveSmilesBtn.title = t('editSmilesTitle');
+    if (shareLinkBtn) shareLinkBtn.title = t('shareTitle');
     updateSmilesCard();
     if (!isResolving) {
         searchSubmitBtn.innerHTML = `<span>${t('generateBtn')}</span>`;
@@ -423,23 +432,18 @@ function updateSmilesCard() {
     }
 }
 
-function openActiveSmilesInDraw() {
+async function openActiveSmilesInDraw() {
     const ctx = getActiveEditableSmilesContext();
     if (!ctx) return;
 
-    const backParams = buildCurrentUrlParams();
-    // Ensure pre-edit docked ligand is preserved inside `screen` so returning keeps it in Screening Ranking
+    const backState = getCurrentAppStateObject();
+    // Ensure pre-edit docked ligand is preserved inside `screening` so returning keeps it in Screening Ranking
     if (ctx.kind === 'ligand') {
-        const existingScreens = backParams.getAll('screen');
-        const hasOrig = existingScreens.some((tok) => {
-            const pipeIdx = tok.indexOf('|');
-            const s = (pipeIdx >= 0 ? tok.slice(0, pipeIdx) : tok).trim();
-            return s === ctx.smiles;
-        });
-        if (!hasOrig) {
-            const encoded = ctx.name && ctx.name !== ctx.smiles ? `${ctx.smiles}|${ctx.name}` : ctx.smiles;
-            backParams.append('screen', encoded);
+        const list = Array.isArray(backState.screening) ? [...backState.screening] : [];
+        if (!list.some((item) => item.smiles === ctx.smiles)) {
+            list.push({ smiles: ctx.smiles, name: ctx.name });
         }
+        backState.screening = list;
     }
 
     const drawParams = new URLSearchParams();
@@ -447,11 +451,73 @@ function openActiveSmilesInDraw() {
     if (ctx.name && ctx.name !== ctx.smiles) {
         drawParams.set('name', ctx.name);
     }
-    const backtoStr = backParams.toString();
-    if (backtoStr) {
-        drawParams.set('backto', backtoStr);
+    const backtoToken = await compressStateToToken(backState);
+    if (backtoToken) {
+        drawParams.set('backto', backtoToken);
     }
     window.location.href = `/draw?${drawParams.toString()}`;
+}
+
+async function handleShareShortLink() {
+    const state = getCurrentAppStateObject();
+    const hasShareable = (state.view === 'protein' && state.protein) || Boolean(state.smiles);
+    if (!hasShareable) return;
+
+    if (shareFeedbackTimer) {
+        clearTimeout(shareFeedbackTimer);
+        shareFeedbackTimer = null;
+    }
+    if (shareLinkBtn) shareLinkBtn.disabled = true;
+    if (shareLinkLabel) shareLinkLabel.textContent = t('shareCreating');
+
+    let shareUrl = '';
+    let shortTag = '';
+
+    try {
+        const res = await fetch('/api/share', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ state }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.shortId) {
+            shortTag = `?s=${data.shortId}`;
+            shareUrl = `${window.location.origin}/?s=${data.shortId}`;
+        }
+    } catch {
+        // Fallback cleanly to compressed stateless URL below
+    }
+
+    if (!shareUrl) {
+        const smartSearch = await serializeStateToSmartSearch(state);
+        shareUrl = `${window.location.origin}/${smartSearch}`;
+        shortTag = smartSearch.startsWith('?z=') ? '?z=...' : '';
+    }
+
+    try {
+        await navigator.clipboard.writeText(shareUrl);
+    } catch {
+        // Fallback prompt if clipboard API is blocked on non-HTTPS origin
+        window.prompt('Copy short share link:', shareUrl);
+    }
+
+    if (shareLinkBtn) {
+        shareLinkBtn.disabled = false;
+        shareLinkBtn.classList.add('copied');
+        shareLinkBtn.title = shareUrl;
+    }
+    if (shareLinkLabel) {
+        shareLinkLabel.textContent = shortTag ? `✓ ${t('shareCopied')} (${shortTag})` : `✓ ${t('shareCopied')}`;
+    }
+
+    shareFeedbackTimer = setTimeout(() => {
+        if (shareLinkBtn) {
+            shareLinkBtn.classList.remove('copied');
+            shareLinkBtn.title = t('shareTitle');
+        }
+        if (shareLinkLabel) shareLinkLabel.textContent = t('shareBtn');
+        shareFeedbackTimer = null;
+    }, 2800);
 }
 
 function updateLigandControlVisibility() {
@@ -3107,8 +3173,8 @@ async function searchByIUPAC(rawQuery, { skipUrlSync = false, replaceUrl = false
 
 // --- URL Query-Param History State (Shareable Links, Reload Persistence & Browser Back/Forward) ---
 
-function buildCurrentUrlParams() {
-    return serializeAppStateToParams({
+function getCurrentAppStateObject() {
+    return {
         view: currentViewKind,
         protein: activeProteinData?.seqHash || null,
         tab: activeProteinTab,
@@ -3125,28 +3191,30 @@ function buildCurrentUrlParams() {
         mode: currentDisplayMode,
         showHydrogens,
         showLabels,
-    });
+    };
 }
 
 function syncUrlState({ replace = false } = {}) {
     if (isRestoringFromUrl || typeof window === 'undefined' || !window.history) return;
 
-    const params = buildCurrentUrlParams();
+    const state = getCurrentAppStateObject();
+    const seq = ++urlSyncSeq;
 
-    const qs = params.toString();
-    const targetSearch = qs ? `?${qs}` : '';
-    if (window.location.search === targetSearch) return;
+    serializeStateToSmartSearch(state).then((targetSearch) => {
+        if (seq !== urlSyncSeq || isRestoringFromUrl) return;
+        if (window.location.search === targetSearch) return;
 
-    const nextUrl = `${window.location.pathname}${targetSearch}`;
-    try {
-        if (replace) {
-            window.history.replaceState({ qs }, '', nextUrl);
-        } else {
-            window.history.pushState({ qs }, '', nextUrl);
+        const nextUrl = `${window.location.pathname}${targetSearch}`;
+        try {
+            if (replace) {
+                window.history.replaceState({ qs: targetSearch }, '', nextUrl);
+            } else {
+                window.history.pushState({ qs: targetSearch }, '', nextUrl);
+            }
+        } catch {
+            // Ignore history API errors in restricted contexts
         }
-    } catch {
-        // Ignore history API errors in restricted contexts
-    }
+    }).catch(() => {});
 }
 
 function applyDisplayPreferencesFromUrl(state) {
@@ -3173,7 +3241,7 @@ function applyDisplayPreferencesFromUrl(state) {
 }
 
 async function restoreStateFromUrl({ isPopState = false } = {}) {
-    const state = parseAppStateFromSearch(window.location.search);
+    const state = await resolveAppStateFromSearch(window.location.search);
     if (!state.hasState) return false;
 
     isRestoringFromUrl = true;
@@ -3321,6 +3389,10 @@ async function restoreStateFromUrl({ isPopState = false } = {}) {
 
 editActiveSmilesBtn?.addEventListener('click', () => {
     openActiveSmilesInDraw();
+});
+
+shareLinkBtn?.addEventListener('click', () => {
+    handleShareShortLink();
 });
 
 copyActiveSmilesBtn?.addEventListener('click', async () => {

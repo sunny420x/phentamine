@@ -19,6 +19,7 @@ import { parseSMILES } from './smilesParser.js';
 import { graphToSMILES, getAtomValenceInfo, smilesTo2DGraph } from './smilesWriter.js';
 import { initLanguage, getLanguage, setLanguage, t } from './i18n.js';
 import { initTheme, isLightTheme, toggleTheme, updateThemeToggleButton, watchSystemTheme } from './theme.js';
+import { decodeBacktoParam, serializeStateToSmartSearch } from './urlState.js';
 
 const BOND_LEN = 56;
 const SNAP_RADIUS = 18;
@@ -137,7 +138,7 @@ let iupacDebounceTimer = null;
 let iupacAbortController = null;
 let smilesQuickDebounceTimer = null;
 let smilesSessionPushedUndo = false;
-let backtoQuery = '';
+let backtoState = null;
 let originalEditSmiles = '';
 let originalEditName = '';
 
@@ -884,12 +885,7 @@ async function saveCurrentMoleculeToLibrary() {
 }
 
 function isReturningToProteinDock() {
-    if (!backtoQuery) return false;
-    try {
-        return new URLSearchParams(backtoQuery).has('protein');
-    } catch {
-        return false;
-    }
+    return Boolean(backtoState && backtoState.view === 'protein' && backtoState.protein);
 }
 
 function updateOpen3dButtonLabel() {
@@ -897,14 +893,13 @@ function updateOpen3dButtonLabel() {
     open3dBtn.textContent = isReturningToProteinDock() ? t('drawRedock3dBtn') : t('drawOpen3dBtn');
 }
 
-function openCurrentIn3DStudio() {
+async function openCurrentIn3DStudio() {
     if (!currentSmiles) return;
     const customName = (iupacInput?.value || '').trim() || lastResolvedIupac;
 
-    if (backtoQuery) {
-        const backParams = new URLSearchParams(backtoQuery);
-        if (backParams.has('protein')) {
-            // Preserve existing Screening Ranking entries + ensure BEFORE-edit SMILES & AFTER-edit SMILES are both included
+    if (backtoState) {
+        if (backtoState.view === 'protein' && backtoState.protein) {
+            // Preserve existing Screening Ranking + ensure BEFORE-edit SMILES & AFTER-edit SMILES are both included
             const seen = new Set();
             const mergedScreens = [];
             const pushScreenEntry = (smi, nm) => {
@@ -912,45 +907,48 @@ function openCurrentIn3DStudio() {
                 if (!cleanSmi || seen.has(cleanSmi)) return;
                 seen.add(cleanSmi);
                 const cleanName = String(nm || '').trim();
-                mergedScreens.push(cleanName && cleanName !== cleanSmi ? `${cleanSmi}|${cleanName}` : cleanSmi);
+                mergedScreens.push({
+                    smiles: cleanSmi,
+                    name: cleanName && cleanName !== cleanSmi ? cleanName : cleanSmi,
+                });
             };
 
-            for (const tok of backParams.getAll('screen')) {
-                const pipeIdx = tok.indexOf('|');
-                const s = (pipeIdx >= 0 ? tok.slice(0, pipeIdx) : tok).trim();
-                const n = (pipeIdx >= 0 ? tok.slice(pipeIdx + 1) : '').trim();
-                pushScreenEntry(s, n);
+            for (const item of backtoState.screening || []) {
+                pushScreenEntry(item.smiles, item.ligandName || item.name);
             }
 
             // Guarantee original pre-edit ligand stays in Screening Ranking for direct ΔG comparison
-            const origDock = originalEditSmiles || (backParams.get('dock') || '').trim();
+            const origDock = originalEditSmiles || backtoState.dock || '';
             if (origDock) {
                 pushScreenEntry(origDock, originalEditName);
             }
 
-            // Add the newly edited SMILES into Screening Ranking & set it as active `&dock=` so it docks immediately!
+            // Add the newly edited SMILES into Screening Ranking & set it as active `dock` so it docks immediately!
             pushScreenEntry(currentSmiles, customName);
 
-            backParams.delete('screen');
-            for (const entry of mergedScreens.slice(0, 20)) {
-                backParams.append('screen', entry);
-            }
-            backParams.set('dock', currentSmiles);
-            backParams.delete('pose');
-            backParams.delete('tab'); // Land cleanly on Docking tab
-            window.location.href = `/?${backParams.toString()}`;
+            const nextState = {
+                ...backtoState,
+                view: 'protein',
+                tab: 'docking',
+                dock: currentSmiles,
+                pose: 1,
+                screening: mergedScreens.slice(0, 20),
+            };
+            const search = await serializeStateToSmartSearch(nextState);
+            window.location.href = `/${search}`;
             return;
         }
 
         // Came from standalone Molecule view: preserve display flags (mode, labels, h) & load edited SMILES
-        backParams.set('smiles', currentSmiles);
-        backParams.delete('mol');
-        if (customName && customName !== currentSmiles) {
-            backParams.set('name', customName);
-        } else {
-            backParams.delete('name');
-        }
-        window.location.href = `/?${backParams.toString()}`;
+        const nextState = {
+            ...backtoState,
+            view: 'molecule',
+            protein: null,
+            smiles: currentSmiles,
+            name: customName && customName !== currentSmiles ? customName : null,
+        };
+        const search = await serializeStateToSmartSearch(nextState);
+        window.location.href = `/${search}`;
         return;
     }
 
@@ -2629,24 +2627,30 @@ watchSystemTheme(() => {
 });
 
 // Boot
-function boot() {
+async function boot() {
     initTheme();
     initLanguage();
     applyTranslations();
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
 
-    // Optional: load molecule from ?smiles=... and preserve ?backto=... history state
+    // Optional: load molecule from ?smiles=... and preserve ?backto=... history state (supports deflate-raw & plain qs)
     const params = new URLSearchParams(window.location.search);
     const initSmiles = (params.get('smiles') || '').trim();
     const initName = (params.get('name') || '').trim();
-    backtoQuery = (params.get('backto') || '').trim().replace(/^\?/, '');
+    const rawBackto = (params.get('backto') || '').trim();
     originalEditSmiles = initSmiles;
     originalEditName = initName;
 
-    if (backtoQuery) {
-        if (drawBackBtn) drawBackBtn.href = `/?${backtoQuery}`;
-        updateOpen3dButtonLabel();
+    if (rawBackto) {
+        backtoState = await decodeBacktoParam(rawBackto);
+        if (backtoState) {
+            if (drawBackBtn) {
+                const backSearch = await serializeStateToSmartSearch(backtoState);
+                drawBackBtn.href = `/${backSearch}`;
+            }
+            updateOpen3dButtonLabel();
+        }
     }
 
     if (initSmiles) {

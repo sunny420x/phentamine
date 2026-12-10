@@ -316,6 +316,10 @@ export const TRANSLATIONS = {
         editSmilesBtn: 'Edit',
         editSmilesTitle: 'Edit structure in 2D Draw',
         copiedSmilesShort: 'Copied',
+        shareBtn: 'Share',
+        shareTitle: 'Create & copy short shareable link (/?s=...)',
+        shareCreating: 'Creating...',
+        shareCopied: 'Copied',
     },
 
     th: {
@@ -626,6 +630,10 @@ export const TRANSLATIONS = {
         editSmilesBtn: 'แก้ไข',
         editSmilesTitle: 'แก้ไขโครงสร้างในหน้าวาด 2 มิติ (Draw)',
         copiedSmilesShort: 'คัดลอกแล้ว',
+        shareBtn: 'แชร์ลิงก์',
+        shareTitle: 'สร้างและคัดลอกลิงก์สั้นสำหรับแชร์ (/?s=...)',
+        shareCreating: 'กำลังสร้าง...',
+        shareCopied: 'คัดลอกแล้ว',
     },
 };
 

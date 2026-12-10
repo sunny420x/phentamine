@@ -7,6 +7,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import crypto from 'node:crypto';
 import mysql from 'mysql2/promise';
 import { loadDotEnv } from './env.js';
 import { runMigrations } from './migrations.js';
@@ -558,5 +559,86 @@ export async function saveDockingCache({
 export async function clearDockingCache() {
     const db = await getPool();
     const [result] = await db.query('DELETE FROM docking_cache');
+    return Number(result.affectedRows || 0);
+}
+
+// --- Shared Short-Link States (Content-Hash Deduplicated + 90-day LRU TTL) ---
+
+const BASE62_ALPHABET = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+
+function hashToBase62ShortId(payloadStr, length = 8) {
+    const buf = crypto.createHash('sha256').update(payloadStr).digest();
+    let num = buf.readBigUInt64BE(0);
+    let out = '';
+    const base = BigInt(BASE62_ALPHABET.length);
+    for (let i = 0; i < length; i++) {
+        out = BASE62_ALPHABET[Number(num % base)] + out;
+        num /= base;
+    }
+    return out;
+}
+
+export async function createOrGetSharedState(stateObj) {
+    if (!stateObj || typeof stateObj !== 'object') {
+        throw new Error('State payload is required');
+    }
+    const serialized = JSON.stringify(stateObj);
+    if (serialized.length > 32768) {
+        throw new Error('State payload exceeds 32 KB limit');
+    }
+    const shortId = hashToBase62ShortId(serialized, 8);
+    const db = await getPool();
+    await db.query(
+        `INSERT INTO shared_states (short_id, state_json, hit_count, created_at, last_accessed_at)
+         VALUES (?, ?, 1, CURRENT_TIMESTAMP(3), CURRENT_TIMESTAMP(3))
+         ON DUPLICATE KEY UPDATE
+             hit_count = hit_count + 1,
+             last_accessed_at = CURRENT_TIMESTAMP(3)`,
+        [shortId, serialized]
+    );
+    return { shortId };
+}
+
+export async function getSharedState(shortId) {
+    const cleanId = String(shortId || '').trim();
+    if (!/^[a-zA-Z0-9_-]{6,16}$/.test(cleanId)) return null;
+    const db = await getPool();
+    const [rows] = await db.query(
+        `SELECT short_id, state_json, hit_count, created_at, last_accessed_at
+         FROM shared_states
+         WHERE short_id = ?
+         LIMIT 1`,
+        [cleanId]
+    );
+    const row = rows[0];
+    if (!row) return null;
+    try {
+        const state = JSON.parse(row.state_json);
+        await db.query(
+            `UPDATE shared_states
+             SET hit_count = hit_count + 1, last_accessed_at = CURRENT_TIMESTAMP(3)
+             WHERE short_id = ?`,
+            [cleanId]
+        );
+        return {
+            shortId: row.short_id,
+            state,
+            hitCount: Number(row.hit_count || 1) + 1,
+            createdAt: toIsoTimestamp(row.created_at),
+            lastAccessedAt: toIsoTimestamp(row.last_accessed_at),
+        };
+    } catch {
+        return null;
+    }
+}
+
+export async function pruneStaleSharedStates(maxAgeDays = 90) {
+    const safeDays = Math.max(1, Math.min(3650, Number.parseInt(maxAgeDays, 10) || 90));
+    const db = await getPool();
+    const [result] = await db.query(
+        `DELETE FROM shared_states
+         WHERE last_accessed_at < DATE_SUB(CURRENT_TIMESTAMP(3), INTERVAL ? DAY)`,
+        [safeDays]
+    );
     return Number(result.affectedRows || 0);
 }
