@@ -178,6 +178,8 @@ export function computeMoleculeInfo(molecule) {
         };
     });
 
+    const admet = computeDrugLikeness(molecule, { molecularWeight });
+
     return {
         formulaPlain,
         formulaPretty,
@@ -187,9 +189,370 @@ export function computeMoleculeInfo(molecule) {
         hydrogenCount,
         totalBonds: molecule.bonds.length,
         heavyBonds,
-        ringCount: molecule.rings.length,
+        ringCount: (molecule.rings || []).length,
         netCharge,
         elementsLegend,
+        admet,
+    };
+}
+
+/**
+ * Computes Drug-Likeness & CNS ADMET descriptors purely client-side:
+ * - Ertl Topological Polar Surface Area (TPSA, Å²)
+ * - Wildman-Crippen Atomic cLogP
+ * - H-Bond Donors (HBD), H-Bond Acceptors (HBA), Rotatable Bonds
+ * - Lipinski's Rule of 5 (Ro5) & Veber Oral Bioavailability
+ * - CNS MPO (0-6) & Passive Blood-Brain Barrier (BBB) Permeability prediction
+ */
+export function computeDrugLikeness(molecule, { molecularWeight = null } = {}) {
+    const atoms = molecule?.atoms || [];
+    const bonds = molecule?.bonds || [];
+    const n = atoms.length;
+
+    let mw = molecularWeight;
+    if (mw === null || mw === undefined) {
+        mw = 0;
+        for (const a of atoms) {
+            mw += a.isotope ? a.isotope : getElementData(a.element).mass;
+        }
+    }
+
+    // Build adjacency list safely (works for both SMILES-parsed and SDF/PDB-imported molecules)
+    const adj = Array.from({ length: n }, () => []);
+    for (let bi = 0; bi < bonds.length; bi++) {
+        const b = bonds[bi];
+        if (b.from >= 0 && b.from < n && b.to >= 0 && b.to < n) {
+            adj[b.from].push({ to: b.to, bond: b });
+            adj[b.to].push({ to: b.from, bond: b });
+        }
+    }
+
+    // Detect 3-membered rings for exact Ertl TPSA
+    const inRing3 = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+        if (atoms[i].element === 'H') continue;
+        const nbs = adj[i].map((e) => e.to).filter((t) => atoms[t].element !== 'H');
+        for (let a = 0; a < nbs.length; a++) {
+            for (let b = a + 1; b < nbs.length; b++) {
+                if (adj[nbs[a]].some((e) => e.to === nbs[b])) {
+                    inRing3[i] = 1;
+                    inRing3[nbs[a]] = 1;
+                    inRing3[nbs[b]] = 1;
+                }
+            }
+        }
+    }
+
+    // Detect general ring membership for bonds (BFS cycle check when b.isInRing is absent)
+    const isBondInRing = (bond) => {
+        if (typeof bond.isInRing === 'boolean') return bond.isInRing;
+        if (bond.isAromatic) return true;
+        const visited = new Uint8Array(n);
+        const queue = [bond.from];
+        visited[bond.from] = 1;
+        while (queue.length > 0) {
+            const cur = queue.shift();
+            for (const e of adj[cur]) {
+                if (e.bond === bond) continue;
+                if (e.to === bond.to) return true;
+                if (!visited[e.to] && atoms[e.to].element !== 'H') {
+                    visited[e.to] = 1;
+                    queue.push(e.to);
+                }
+            }
+        }
+        return false;
+    };
+
+    let hbd = 0;
+    let hba = 0;
+    let tpsa = 0;
+    let clogp = 0;
+    let hasCarboxylicAcid = false;
+    let hasPermanentCharge = false;
+
+    for (let i = 0; i < n; i++) {
+        const atom = atoms[i];
+        const el = atom.element;
+        const q = atom.charge || 0;
+        const edges = adj[i];
+
+        if (el === 'H') {
+            const parentEdge = edges[0];
+            const parentEl = parentEdge ? atoms[parentEdge.to].element : 'C';
+            if (parentEl === 'C') clogp += 0.123;
+            else if (parentEl === 'N' || parentEl === 'O') clogp += 0.214;
+            else clogp += 0.112;
+            continue;
+        }
+
+        let hCount = 0;
+        let sHeavy = 0;
+        let dHeavy = 0;
+        let tHeavy = 0;
+        let aHeavy = 0;
+        let heteroHeavy = 0;
+        let cHeavy = 0;
+        let hasDoubleO = false;
+        let hasSingleOH = false;
+        let bondedToCarbonyl = false;
+
+        for (const e of edges) {
+            const nb = atoms[e.to];
+            if (nb.element === 'H') {
+                hCount++;
+                continue;
+            }
+            if (nb.element === 'C') cHeavy++;
+            else heteroHeavy++;
+
+            if (e.bond.isAromatic || e.bond.order === 1.5) aHeavy++;
+            else if (e.bond.order >= 3) tHeavy++;
+            else if (e.bond.order === 2) dHeavy++;
+            else sHeavy++;
+
+            if (nb.element === 'O' && e.bond.order === 2) hasDoubleO = true;
+            if (nb.element === 'O' && e.bond.order === 1) {
+                const oHasH = adj[e.to].some((oe) => atoms[oe.to].element === 'H');
+                if (oHasH || (nb.charge || 0) < 0) hasSingleOH = true;
+            }
+            if (nb.element === 'C' && e.bond.order === 1) {
+                if (adj[e.to].some((ce) => ce.bond.order === 2 && atoms[ce.to].element === 'O')) {
+                    bondedToCarbonyl = true;
+                }
+            }
+        }
+
+        const isAromatic = Boolean(atom.isAromatic) || aHeavy >= 2;
+
+        // Carboxylic acid detection (-C(=O)OH or -C(=O)O-)
+        if (el === 'C' && hasDoubleO && hasSingleOH) {
+            hasCarboxylicAcid = true;
+        }
+
+        // Permanent quaternary ammonium or formal ion check
+        if (el === 'N' && q > 0 && hCount === 0 && (sHeavy + aHeavy) >= 4) {
+            hasPermanentCharge = true;
+        }
+
+        // Lipinski / RDKit HBD (N or O atoms with >= 1 H) & HBA (N + O atoms)
+        if ((el === 'N' || el === 'O') && hCount > 0) {
+            hbd += 1;
+        }
+        if (el === 'N' || el === 'O') {
+            hba += 1;
+        }
+
+        // --- Ertl TPSA (Å²) ---
+        if (el === 'N') {
+            if (q === 0) {
+                if (isAromatic) {
+                    if (hCount >= 1) tpsa += 15.79;
+                    else if (dHeavy >= 1) tpsa += 8.39;
+                    else if (sHeavy >= 1) tpsa += 4.93;
+                    else tpsa += 12.89;
+                } else if (tHeavy >= 1) {
+                    tpsa += 23.79;
+                } else if (dHeavy >= 2) {
+                    tpsa += 13.60;
+                } else if (dHeavy === 1) {
+                    tpsa += hCount >= 1 ? 23.85 : 12.36;
+                } else if (hCount >= 2) {
+                    tpsa += 26.02;
+                } else if (hCount === 1) {
+                    tpsa += inRing3[i] ? 21.94 : 12.03;
+                } else {
+                    tpsa += inRing3[i] ? 3.01 : 3.24;
+                }
+            } else if (q > 0) {
+                if (isAromatic) tpsa += hCount >= 1 ? 14.14 : 3.88;
+                else if (dHeavy >= 1 && sHeavy >= 2) tpsa += 11.68; // nitro
+                else if (hCount >= 3) tpsa += 27.64;
+                else if (hCount === 2) tpsa += 16.61;
+                else if (hCount === 1) tpsa += 4.44;
+            }
+        } else if (el === 'O') {
+            if (q < 0) {
+                tpsa += 23.06;
+            } else if (isAromatic) {
+                tpsa += 13.14;
+            } else if (dHeavy >= 1) {
+                tpsa += 17.07;
+            } else if (hCount >= 1) {
+                tpsa += 20.23;
+            } else {
+                tpsa += inRing3[i] ? 12.53 : 9.23;
+            }
+        }
+
+        // --- Wildman-Crippen Atomic cLogP ---
+        if (el === 'C') {
+            if (isAromatic) {
+                if (heteroHeavy > 0) clogp += 0.001;
+                else if (hCount > 0) clogp += 0.158;
+                else clogp += 0.296;
+            } else if (hasDoubleO) {
+                clogp += hasSingleOH ? -0.278 : -0.145;
+            } else if (tHeavy >= 1) {
+                clogp += heteroHeavy > 0 ? 0.015 : 0.337;
+            } else if (dHeavy >= 1) {
+                clogp += heteroHeavy > 0 ? 0.045 : 0.155;
+            } else if (heteroHeavy > 0) {
+                if (hCount >= 3) clogp += -0.203;
+                else if (hCount === 2) clogp += -0.205;
+                else if (hCount === 1) clogp += -0.205;
+                else clogp += -0.205;
+            } else {
+                if (hCount >= 3) clogp += 0.144;
+                else if (hCount === 2) clogp += 0.144;
+                else if (hCount === 1) clogp += 0.144;
+                else clogp += 0.144;
+            }
+        } else if (el === 'N') {
+            if (isAromatic) {
+                if (hCount > 0) clogp += -0.324;
+                else if (sHeavy >= 1) clogp += -0.060; // N-alkylated pyrrole/purine N (no HBA lone pair)
+                else clogp += -0.324; // pyridine-like :n:
+            } else if (tHeavy >= 1) {
+                clogp += -0.566; // nitrile
+            } else if (q > 0 && dHeavy >= 1) {
+                clogp += -0.340; // nitro
+            } else if (bondedToCarbonyl) {
+                clogp += -0.450; // amide
+            } else if (dHeavy >= 1) {
+                clogp += -0.210; // imine
+            } else if (hCount >= 2) {
+                clogp += -0.950; // primary amine
+            } else if (hCount === 1) {
+                clogp += -0.550; // secondary amine
+            } else {
+                clogp += -0.200; // tertiary amine
+            }
+        } else if (el === 'O') {
+            if (q < 0) clogp += -0.775;
+            else if (dHeavy >= 1) clogp += -0.245; // carbonyl =O
+            else if (hCount >= 1) clogp += (cHeavy > 0 && adj[i].some((e) => atoms[e.to].isAromatic)) ? -0.153 : -0.289;
+            else clogp += -0.419; // ether / ester -O-
+        } else if (el === 'F') {
+            clogp += 0.420;
+        } else if (el === 'Cl') {
+            clogp += 0.689;
+        } else if (el === 'Br') {
+            clogp += 0.846;
+        } else if (el === 'I') {
+            clogp += 0.886;
+        } else if (el === 'S') {
+            clogp += isAromatic ? 0.624 : (dHeavy >= 1 ? -0.002 : 0.648);
+        } else if (el === 'P') {
+            clogp += 0.861;
+        }
+    }
+
+    // Count rotatable bonds (non-ring single heavy-heavy bonds, excluding terminal & amide C-N)
+    let rotatableBonds = 0;
+    for (const b of bonds) {
+        const a = atoms[b.from];
+        const c = atoms[b.to];
+        if (!a || !c || a.element === 'H' || c.element === 'H') continue;
+        if (b.order !== 1 || b.isAromatic) continue;
+        if (isBondInRing(b)) continue;
+
+        const degA = adj[b.from].filter((e) => atoms[e.to].element !== 'H').length;
+        const degC = adj[b.to].filter((e) => atoms[e.to].element !== 'H').length;
+        if (degA <= 1 || degC <= 1) continue;
+
+        // Exclude rigid amide C(=O)-N bond
+        const isAmide =
+            (a.element === 'C' && c.element === 'N' && adj[b.from].some((e) => e.bond.order === 2 && atoms[e.to].element === 'O')) ||
+            (c.element === 'C' && a.element === 'N' && adj[b.to].some((e) => e.bond.order === 2 && atoms[e.to].element === 'O'));
+        if (isAmide) continue;
+
+        rotatableBonds++;
+    }
+
+    const roundedMw = Number(mw.toFixed(2));
+    const roundedLogP = Number(clogp.toFixed(2));
+    const roundedTpsa = Number(tpsa.toFixed(1));
+
+    // Lipinski's Rule of 5
+    const lipinskiChecks = {
+        mw: roundedMw <= 500,
+        logp: roundedLogP <= 5,
+        hbd: hbd <= 5,
+        hba: hba <= 10,
+    };
+    const lipinskiViolations = Object.values(lipinskiChecks).filter((ok) => !ok).length;
+    const lipinskiPass = lipinskiViolations <= 1;
+
+    // Veber oral bioavailability rules
+    const veberPass = rotatableBonds <= 10 && roundedTpsa <= 140;
+
+    // Pfizer CNS MPO (0.0 - 6.0 desirability score)
+    const clamp01 = (v) => Math.max(0, Math.min(1, v));
+    const dLogP = roundedLogP <= 3 ? 1 : (roundedLogP >= 5 ? 0 : (5 - roundedLogP) / 2);
+    const dMw = roundedMw <= 360 ? 1 : (roundedMw >= 500 ? 0 : (500 - roundedMw) / 140);
+    let dTpsa = 1;
+    if (roundedTpsa < 20) dTpsa = clamp01(0.5 + (roundedTpsa / 40));
+    else if (roundedTpsa > 90) dTpsa = clamp01((120 - roundedTpsa) / 30);
+    else if (roundedTpsa > 60) dTpsa = clamp01(1 - ((roundedTpsa - 60) / 60) * 0.3);
+    const dHbd = hbd === 0 ? 1 : (hbd >= 4 ? 0 : 1 - hbd * 0.25);
+    const dRot = rotatableBonds <= 5 ? 1 : (rotatableBonds >= 10 ? 0 : (10 - rotatableBonds) / 5);
+    const cnsMpo = Number((((dLogP + dMw + dTpsa + dHbd + dRot) / 5) * 6).toFixed(1));
+
+    // Passive Blood-Brain Barrier (BBB) Permeability prediction (BOILED-Egg + CNS heuristics)
+    const bbbReasons = [];
+    if (roundedTpsa > 90) bbbReasons.push('tpsaHigh');
+    else if (roundedTpsa > 65) bbbReasons.push('tpsaMid');
+    if (hbd > 3) bbbReasons.push('hbdHigh');
+    else if (hbd === 3) bbbReasons.push('hbdMid');
+    if (roundedMw > 500) bbbReasons.push('mwHigh');
+    else if (roundedMw > 450) bbbReasons.push('mwMid');
+    if (roundedLogP < -0.3) bbbReasons.push('logpLow');
+    else if (roundedLogP > 5.5) bbbReasons.push('logpHigh');
+    if (hasCarboxylicAcid) bbbReasons.push('acidic');
+    if (hasPermanentCharge) bbbReasons.push('charged');
+
+    let bbbTier = 'high';
+    const smallNeutralCns = roundedMw <= 250 && hbd === 0 && !hasCarboxylicAcid && !hasPermanentCharge && roundedTpsa <= 65 && roundedLogP >= -0.6;
+    if (smallNeutralCns) {
+        bbbTier = 'high';
+    } else if (
+        hasPermanentCharge ||
+        roundedTpsa > 90 ||
+        hbd > 3 ||
+        roundedMw > 500 ||
+        roundedLogP < -0.5 ||
+        roundedLogP > 6.0 ||
+        (hbd >= 3 && (roundedTpsa > 65 || roundedLogP < 1.3))
+    ) {
+        bbbTier = 'low';
+    } else if (
+        hasCarboxylicAcid ||
+        roundedTpsa > 65 ||
+        hbd >= 3 ||
+        roundedMw > 450 ||
+        roundedLogP < 0.2 ||
+        roundedLogP > 5.0 ||
+        rotatableBonds > 8
+    ) {
+        bbbTier = 'moderate';
+    }
+
+    return {
+        mw: roundedMw,
+        clogp: roundedLogP,
+        tpsa: roundedTpsa,
+        hbd,
+        hba,
+        rotatableBonds,
+        lipinskiChecks,
+        lipinskiViolations,
+        lipinskiPass,
+        veberPass,
+        cnsMpo,
+        bbbTier, // 'high' | 'moderate' | 'low'
+        bbbReasons,
+        hasCarboxylicAcid,
     };
 }
 

@@ -43,6 +43,15 @@ const statBonds = document.getElementById('statBonds');
 const statRings = document.getElementById('statRings');
 const legendTitle = document.getElementById('legendTitle');
 const legendList = document.getElementById('legendList');
+const admetSection = document.getElementById('admetSection');
+const admetBbbBadge = document.getElementById('admetBbbBadge');
+const admetLogP = document.getElementById('admetLogP');
+const admetTpsa = document.getElementById('admetTpsa');
+const admetHb = document.getElementById('admetHb');
+const admetRot = document.getElementById('admetRot');
+const admetRo5Badge = document.getElementById('admetRo5Badge');
+const admetMpoBadge = document.getElementById('admetMpoBadge');
+const admetBbbNote = document.getElementById('admetBbbNote');
 
 const toggleHydrogenBtn = document.getElementById('toggleHydrogenBtn');
 const proteinColorGroup = document.getElementById('proteinColorGroup');
@@ -362,6 +371,7 @@ function setDockModeUI(kind) {
     proteinColorGroup.style.display = isProtein ? 'inline-flex' : 'none';
     proteinTabBar.style.display = isProtein ? 'grid' : 'none';
     proteinRecordBar.style.display = 'none';
+    if (admetSection) admetSection.style.display = isProtein ? 'none' : 'flex';
     updateLigandControlVisibility();
 
     const modeLabels = isProtein
@@ -417,6 +427,78 @@ function updateInfoPanel(molecule, info, { iupacName = null, name = null, source
             <span class="legend-count">×${item.count}</span>
         `;
         legendList.appendChild(chip);
+    }
+
+    renderAdmetSection(info.admet);
+}
+
+function renderAdmetSection(admet) {
+    if (!admetSection || !admet) return;
+    admetSection.style.display = 'flex';
+
+    const bbbTextMap = {
+        high: t('admetBbbHigh'),
+        moderate: t('admetBbbModerate'),
+        low: t('admetBbbLow'),
+    };
+    if (admetBbbBadge) {
+        admetBbbBadge.textContent = bbbTextMap[admet.bbbTier] || t('admetBbbModerate');
+        admetBbbBadge.className = `admet-bbb-badge bbb-${admet.bbbTier || 'moderate'}`;
+    }
+
+    if (admetLogP) {
+        admetLogP.textContent = admet.clogp.toFixed(2);
+        admetLogP.className = `admet-val${admet.clogp > 5 ? ' fail' : (admet.clogp < 0 ? ' warn' : '')}`;
+    }
+    if (admetTpsa) {
+        admetTpsa.textContent = `${admet.tpsa.toFixed(1)} Å²`;
+        admetTpsa.className = `admet-val${admet.tpsa > 90 ? ' fail' : (admet.tpsa > 65 ? ' warn' : '')}`;
+    }
+    if (admetHb) {
+        admetHb.textContent = `${admet.hbd} / ${admet.hba}`;
+        admetHb.className = `admet-val${(admet.hbd > 5 || admet.hba > 10) ? ' fail' : (admet.hbd >= 3 ? ' warn' : '')}`;
+    }
+    if (admetRot) {
+        admetRot.textContent = String(admet.rotatableBonds);
+        admetRot.className = `admet-val${admet.rotatableBonds > 10 ? ' fail' : (admet.rotatableBonds > 7 ? ' warn' : '')}`;
+    }
+
+    if (admetRo5Badge) {
+        admetRo5Badge.textContent = admet.lipinskiPass
+            ? t('admetRo5Pass', { v: admet.lipinskiViolations })
+            : t('admetRo5Fail', { v: admet.lipinskiViolations });
+        admetRo5Badge.className = `admet-pill ${admet.lipinskiViolations === 0 ? 'pass' : (admet.lipinskiViolations === 1 ? 'warn' : 'fail')}`;
+    }
+
+    if (admetMpoBadge) {
+        admetMpoBadge.textContent = t('admetMpoLabel', { score: admet.cnsMpo.toFixed(1) });
+        admetMpoBadge.className = `admet-pill ${admet.cnsMpo >= 4.0 ? 'pass' : (admet.cnsMpo >= 3.0 ? 'warn' : 'fail')}`;
+    }
+
+    if (admetBbbNote) {
+        if (admet.bbbTier === 'high') {
+            admetBbbNote.textContent = t('admetNoteHigh');
+        } else {
+            const reasonKeyMap = {
+                tpsaHigh: 'admetReasonTpsaHigh',
+                tpsaMid: 'admetReasonTpsaMid',
+                hbdHigh: 'admetReasonHbdHigh',
+                hbdMid: 'admetReasonHbdMid',
+                mwHigh: 'admetReasonMwHigh',
+                mwMid: 'admetReasonMwMid',
+                logpLow: 'admetReasonLogpLow',
+                logpHigh: 'admetReasonLogpHigh',
+                acidic: 'admetReasonAcidic',
+                charged: 'admetReasonCharged',
+            };
+            const reasonsStr = (admet.bbbReasons || [])
+                .map((r) => (reasonKeyMap[r] ? t(reasonKeyMap[r]) : r))
+                .slice(0, 3)
+                .join(', ');
+            admetBbbNote.textContent = admet.bbbTier === 'low'
+                ? t('admetNoteLow', { reasons: reasonsStr || 'polar' })
+                : t('admetNoteModerate', { reasons: reasonsStr || 'borderline' });
+        }
     }
 }
 
