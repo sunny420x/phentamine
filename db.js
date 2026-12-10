@@ -51,6 +51,24 @@ db.exec(`
         payload_json TEXT NOT NULL,
         updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
     );
+
+    CREATE TABLE IF NOT EXISTS protein_library (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        seq_hash TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        uniprot_id TEXT,
+        pdb_id TEXT,
+        source TEXT,
+        length INTEGER,
+        molecular_weight_kda REAL,
+        has_docked_ligand INTEGER NOT NULL DEFAULT 0,
+        payload_json TEXT NOT NULL,
+        import_count INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+        last_used_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_protein_library_last_used
+    ON protein_library(last_used_at DESC, id DESC);
 `);
 
 // Safe migration if database was created before iupac_name existed
@@ -137,6 +155,80 @@ const stmtUpsertProteinCache = db.prepare(`
 `);
 
 const stmtClearProteinCache = db.prepare('DELETE FROM protein_cache');
+
+// Protein library statements
+const stmtListProteinLibrary = db.prepare(`
+    SELECT id, seq_hash, name, uniprot_id, pdb_id, source, length,
+           molecular_weight_kda, has_docked_ligand, import_count, created_at, last_used_at
+    FROM protein_library
+    ORDER BY last_used_at DESC, id DESC
+    LIMIT ?
+`);
+
+const stmtGetProteinLibraryById = db.prepare(`
+    SELECT id, seq_hash, name, uniprot_id, pdb_id, source, length,
+           molecular_weight_kda, has_docked_ligand, payload_json, import_count, created_at, last_used_at
+    FROM protein_library
+    WHERE id = ?
+`);
+
+const stmtUpsertProteinLibrary = db.prepare(`
+    INSERT INTO protein_library (
+        seq_hash, name, uniprot_id, pdb_id, source, length,
+        molecular_weight_kda, has_docked_ligand, payload_json
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(seq_hash) DO UPDATE SET
+        name = excluded.name,
+        uniprot_id = COALESCE(excluded.uniprot_id, protein_library.uniprot_id),
+        pdb_id = COALESCE(excluded.pdb_id, protein_library.pdb_id),
+        source = COALESCE(excluded.source, protein_library.source),
+        length = COALESCE(excluded.length, protein_library.length),
+        molecular_weight_kda = COALESCE(excluded.molecular_weight_kda, protein_library.molecular_weight_kda),
+        has_docked_ligand = excluded.has_docked_ligand,
+        payload_json = excluded.payload_json,
+        import_count = protein_library.import_count + 1,
+        last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+`);
+
+const stmtTouchProteinLibrary = db.prepare(`
+    UPDATE protein_library
+    SET last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE id = ?
+`);
+
+const stmtDeleteProteinLibraryById = db.prepare('DELETE FROM protein_library WHERE id = ?');
+
+// One-time backfill from existing protein_cache rows so previously imported proteins appear immediately
+const existingCachedProteins = db.prepare('SELECT seq_hash, uniprot_id, pdb_id, source, payload_json, updated_at FROM protein_cache').all();
+for (const row of existingCachedProteins) {
+    try {
+        const p = JSON.parse(row.payload_json);
+        const already = db.prepare('SELECT 1 FROM protein_library WHERE seq_hash = ?').get(row.seq_hash);
+        if (!already && p && p.structure) {
+            db.prepare(`
+                INSERT OR IGNORE INTO protein_library (
+                    seq_hash, name, uniprot_id, pdb_id, source, length,
+                    molecular_weight_kda, has_docked_ligand, payload_json, created_at, last_used_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            `).run(
+                row.seq_hash,
+                p.name || 'Imported Protein',
+                row.uniprot_id || p.uniprotId || null,
+                row.pdb_id || p.pdbId || null,
+                row.source || p.source || null,
+                p.stats?.length || null,
+                p.stats?.molecularWeightKDa || null,
+                p.restoredDocking ? 1 : 0,
+                row.payload_json,
+                row.updated_at,
+                row.updated_at
+            );
+        }
+    } catch {
+        // Ignore malformed legacy cache row
+    }
+}
 
 function formatRow(row) {
     if (!row) return null;
@@ -263,4 +355,68 @@ export function saveProteinCache({ seqHash, uniprotId = null, pdbId = null, sour
 export function clearProteinCache() {
     const result = stmtClearProteinCache.run();
     return Number(result.changes || 0);
+}
+
+function formatProteinLibraryMeta(row) {
+    if (!row) return null;
+    return {
+        id: row.id,
+        seqHash: row.seq_hash,
+        name: row.name,
+        uniprotId: row.uniprot_id,
+        pdbId: row.pdb_id,
+        source: row.source,
+        length: row.length,
+        molecularWeightKDa: row.molecular_weight_kda,
+        hasDockedLigand: Boolean(row.has_docked_ligand),
+        importCount: row.import_count,
+        createdAt: row.created_at,
+        lastUsedAt: row.last_used_at,
+    };
+}
+
+export function listProteinLibrary(limit = 100) {
+    const safeLimit = Math.max(1, Math.min(200, Number.parseInt(limit, 10) || 100));
+    return stmtListProteinLibrary.all(safeLimit).map(formatProteinLibraryMeta);
+}
+
+export function upsertProteinLibrary(proteinPayload) {
+    if (!proteinPayload?.seqHash) return null;
+    stmtUpsertProteinLibrary.run(
+        proteinPayload.seqHash,
+        String(proteinPayload.name || 'Imported Protein').slice(0, 180),
+        proteinPayload.uniprotId || null,
+        proteinPayload.pdbId || null,
+        proteinPayload.source || null,
+        proteinPayload.stats?.length || null,
+        proteinPayload.stats?.molecularWeightKDa || null,
+        proteinPayload.restoredDocking ? 1 : 0,
+        JSON.stringify(proteinPayload)
+    );
+    const row = db.prepare(`
+        SELECT id, seq_hash, name, uniprot_id, pdb_id, source, length,
+               molecular_weight_kda, has_docked_ligand, import_count, created_at, last_used_at
+        FROM protein_library WHERE seq_hash = ?
+    `).get(proteinPayload.seqHash);
+    return formatProteinLibraryMeta(row);
+}
+
+export function getProteinLibraryItem(id) {
+    const row = stmtGetProteinLibraryById.get(id);
+    if (!row) return null;
+    try {
+        stmtTouchProteinLibrary.run(id);
+        const payload = JSON.parse(row.payload_json);
+        return {
+            ...payload,
+            libraryId: row.id,
+        };
+    } catch {
+        return null;
+    }
+}
+
+export function deleteProteinLibraryItem(id) {
+    const result = stmtDeleteProteinLibraryById.run(id);
+    return result.changes > 0;
 }

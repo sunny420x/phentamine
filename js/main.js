@@ -73,12 +73,22 @@ const proteinRecordSelect = document.getElementById('proteinRecordSelect');
 const receptorStatus = document.getElementById('receptorStatus');
 const receptorList = document.getElementById('receptorList');
 
-// Import & Export UI elements
+// Import, Library & Export UI elements
+const openLibraryBtn = document.getElementById('openLibraryBtn');
 const openFastaBtn = document.getElementById('openFastaBtn');
 const exportMenuBtn = document.getElementById('exportMenuBtn');
 const exportMenu = document.getElementById('exportMenu');
 const langButtons = document.querySelectorAll('.lang-btn');
 const fastaModalBackdrop = document.getElementById('fastaModalBackdrop');
+const libraryModalBackdrop = document.getElementById('libraryModalBackdrop');
+const closeLibraryModalBtn = document.getElementById('closeLibraryModalBtn');
+const refreshLibraryBtn = document.getElementById('refreshLibraryBtn');
+const libraryFolderButtons = document.querySelectorAll('.library-folder-btn');
+const libraryMolCount = document.getElementById('libraryMolCount');
+const libraryProtCount = document.getElementById('libraryProtCount');
+const librarySearchInput = document.getElementById('librarySearchInput');
+const libraryStatus = document.getElementById('libraryStatus');
+const libraryItemsGrid = document.getElementById('libraryItemsGrid');
 
 // Virtual Screening Ranking Panel elements
 const screeningPanel = document.getElementById('screeningPanel');
@@ -144,6 +154,11 @@ let historyItems = [];
 let historyApiAvailable = true;
 let isResolving = false;
 let receptorAbortController = null;
+let libraryActiveFolder = 'molecules'; // 'molecules' | 'proteins'
+let libraryMolecules = [];
+let libraryProteins = [];
+let libraryLoading = false;
+let librarySearchQuery = '';
 
 // Initialize 3D Renderer (supports both small molecules & proteins)
 const renderer = new MoleculeRenderer3D(canvas, labelsOverlay, handleAtomHover, handleResidueHover);
@@ -173,6 +188,8 @@ function applyStaticTranslations() {
     if (importTagEl) importTagEl.textContent = t('importTag');
     iupacInput.placeholder = t('searchPlaceholder');
     fastaTextarea.placeholder = t('importTextareaPlaceholder');
+    if (librarySearchInput) librarySearchInput.placeholder = t('librarySearchPlaceholder');
+    if (refreshLibraryBtn) refreshLibraryBtn.title = t('libraryRefreshTitle');
     if (!isResolving) {
         searchSubmitBtn.innerHTML = `<span>${t('generateBtn')}</span>`;
     }
@@ -185,6 +202,9 @@ function refreshAllVisibleTranslations() {
     applyStaticTranslations();
     renderHistoryPills();
     renderScreeningLeaderboard();
+    if (libraryModalBackdrop?.classList.contains('open')) {
+        renderLibraryModal();
+    }
 
     if (currentViewKind === 'protein' && activeProteinData) {
         updateProteinInfoPanel(activeProteinData);
@@ -1860,6 +1880,7 @@ async function importStructureUnified(content, filename = '') {
 
         if (data.kind === 'molecule') {
             applyImportedMolecule(data);
+            if (data.smiles) fetchHistory();
         } else {
             const isFasta = /\.(fasta|fa|faa|fna)$/i.test(filename) || content.trim().startsWith('>');
             applyImportedProtein(data, isFasta ? content : null);
@@ -1920,6 +1941,262 @@ function closeExportMenu() {
     exportMenu.classList.remove('open');
     exportMenu.setAttribute('aria-hidden', 'true');
     exportMenuBtn.setAttribute('aria-expanded', 'false');
+}
+
+// --- Database Library Modal (Molecules & Proteins Folders) ---
+
+function setLibraryStatus(message, { isError = false } = {}) {
+    if (!libraryStatus) return;
+    if (!message) {
+        libraryStatus.style.display = 'none';
+        libraryStatus.textContent = '';
+        libraryStatus.classList.remove('error');
+        return;
+    }
+    libraryStatus.style.display = 'block';
+    libraryStatus.textContent = message;
+    libraryStatus.classList.toggle('error', isError);
+}
+
+function closeLibraryModal() {
+    if (!libraryModalBackdrop) return;
+    libraryModalBackdrop.classList.remove('open');
+    libraryModalBackdrop.setAttribute('aria-hidden', 'true');
+}
+
+async function openLibraryModal() {
+    if (!libraryModalBackdrop) return;
+    closeExportMenu();
+    closeFastaModal();
+    libraryModalBackdrop.classList.add('open');
+    libraryModalBackdrop.setAttribute('aria-hidden', 'false');
+    await fetchLibraryData();
+}
+
+async function fetchLibraryData() {
+    if (!libraryItemsGrid) return;
+    libraryLoading = true;
+    setLibraryStatus(t('libraryLoading'));
+    renderLibraryModal();
+
+    try {
+        const res = await fetch('/api/library?limit=100', { cache: 'no-store' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        libraryMolecules = Array.isArray(data.molecules) ? data.molecules : [];
+        libraryProteins = Array.isArray(data.proteins) ? data.proteins : [];
+
+        // Keep top history strip synced with freshest DB molecules
+        historyItems = libraryMolecules;
+        historyApiAvailable = true;
+        renderHistoryPills();
+        setLibraryStatus(null);
+    } catch (err) {
+        setLibraryStatus(err.message || t('libraryLoadError'), { isError: true });
+    } finally {
+        libraryLoading = false;
+        renderLibraryModal();
+    }
+}
+
+async function loadProteinFromLibrary(item) {
+    setLibraryStatus(t('libraryLoadingItem'));
+    try {
+        const res = await fetch(`/api/library/proteins/${item.id}`, { cache: 'no-store' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        setLibraryStatus(null);
+        closeLibraryModal();
+        const rawFasta = data.sequence
+            ? `${data.header?.startsWith('>') ? data.header : `>${data.header || data.name || 'Protein'}`}\n${data.sequence}`
+            : null;
+        applyImportedProtein(data, rawFasta);
+    } catch (err) {
+        setLibraryStatus(err.message || t('libraryLoadError'), { isError: true });
+    }
+}
+
+async function deleteProteinFromLibrary(id) {
+    try {
+        const res = await fetch(`/api/library/proteins/${id}`, { method: 'DELETE' });
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        libraryProteins = libraryProteins.filter((p) => p.id !== id);
+        renderLibraryModal();
+    } catch (err) {
+        setLibraryStatus(err.message || t('libraryLoadError'), { isError: true });
+    }
+}
+
+async function deleteMoleculeFromLibrary(id) {
+    await deleteHistoryById(id);
+    libraryMolecules = libraryMolecules.filter((m) => m.id !== id);
+    renderLibraryModal();
+}
+
+function renderLibraryModal() {
+    if (!libraryItemsGrid) return;
+
+    if (libraryMolCount) libraryMolCount.textContent = String(libraryMolecules.length);
+    if (libraryProtCount) libraryProtCount.textContent = String(libraryProteins.length);
+
+    libraryFolderButtons.forEach((btn) => {
+        const isActive = btn.dataset.folder === libraryActiveFolder;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    });
+
+    libraryItemsGrid.innerHTML = '';
+    const q = librarySearchQuery.trim().toLowerCase();
+
+    if (libraryActiveFolder === 'molecules') {
+        const filtered = q
+            ? libraryMolecules.filter((m) =>
+                [m.iupacName, m.name, m.formula, m.smiles]
+                    .filter(Boolean)
+                    .some((v) => String(v).toLowerCase().includes(q))
+            )
+            : libraryMolecules;
+
+        if (filtered.length === 0) {
+            if (!libraryLoading) {
+                const empty = document.createElement('div');
+                empty.className = 'library-empty';
+                empty.textContent = libraryMolecules.length === 0 ? t('libraryEmptyMolecules') : t('libraryNoMatches');
+                libraryItemsGrid.appendChild(empty);
+            }
+            return;
+        }
+
+        for (const item of filtered) {
+            const displayTitle = item.iupacName || item.name || item.smiles;
+            const card = document.createElement('div');
+            card.className = 'library-card';
+            if (currentViewKind === 'molecule' && activeSmiles === item.smiles) {
+                card.classList.add('active');
+            }
+
+            const mainBtn = document.createElement('button');
+            mainBtn.type = 'button';
+            mainBtn.className = 'library-card-main';
+
+            const metaParts = [];
+            if (item.molecularWeight) metaParts.push(`${Number(item.molecularWeight).toFixed(2)} g/mol`);
+            if (item.searchCount > 1) metaParts.push(t('searchedTimes', { count: item.searchCount }));
+
+            mainBtn.innerHTML = `
+                <div class="library-card-head">
+                    <span class="library-card-title">${escapeHtml(displayTitle)}</span>
+                    ${item.formula ? `<span class="library-card-badge">${escapeHtml(item.formula)}</span>` : ''}
+                </div>
+                <div class="library-card-sub">${escapeHtml(item.smiles || '')}</div>
+                <div class="library-card-meta">${escapeHtml(metaParts.join(' · ') || 'SMILES')}</div>
+            `;
+
+            mainBtn.addEventListener('click', () => {
+                closeLibraryModal();
+                renderFromSmiles(item.smiles, {
+                    iupacName: item.iupacName || item.name || item.smiles,
+                    name: item.name,
+                    source: t('sqliteHistory'),
+                    recordHistory: false,
+                });
+            });
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'library-card-del';
+            delBtn.title = t('libraryDeleteMolecule');
+            delBtn.setAttribute('aria-label', `${t('libraryDeleteMolecule')}: ${displayTitle}`);
+            delBtn.textContent = '×';
+            delBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                deleteMoleculeFromLibrary(item.id);
+            });
+
+            card.appendChild(mainBtn);
+            card.appendChild(delBtn);
+            libraryItemsGrid.appendChild(card);
+        }
+    } else {
+        const filtered = q
+            ? libraryProteins.filter((p) =>
+                [p.name, p.pdbId, p.uniprotId, p.source]
+                    .filter(Boolean)
+                    .some((v) => String(v).toLowerCase().includes(q))
+            )
+            : libraryProteins;
+
+        if (filtered.length === 0) {
+            if (!libraryLoading) {
+                const empty = document.createElement('div');
+                empty.className = 'library-empty';
+                empty.textContent = libraryProteins.length === 0 ? t('libraryEmptyProteins') : t('libraryNoMatches');
+                libraryItemsGrid.appendChild(empty);
+            }
+            return;
+        }
+
+        for (const item of filtered) {
+            const card = document.createElement('div');
+            card.className = 'library-card protein-card';
+            if (currentViewKind === 'protein' && activeProteinData?.seqHash === item.seqHash) {
+                card.classList.add('active');
+            }
+
+            const mainBtn = document.createElement('button');
+            mainBtn.type = 'button';
+            mainBtn.className = 'library-card-main';
+
+            const idBadge = item.pdbId || item.uniprotId || '';
+            const metaParts = [];
+            if (item.length) metaParts.push(`${item.length} aa`);
+            if (item.molecularWeightKDa) metaParts.push(`${Number(item.molecularWeightKDa).toFixed(1)} kDa`);
+            if (item.importCount > 1) metaParts.push(t('libraryImportedTimes', { count: item.importCount }));
+
+            const subParts = [];
+            if (item.uniprotId && item.pdbId) subParts.push(`UniProt ${item.uniprotId} · PDB ${item.pdbId}`);
+            else if (item.uniprotId) subParts.push(`UniProt ${item.uniprotId}`);
+            else if (item.pdbId) subParts.push(`PDB ${item.pdbId}`);
+            if (item.source) subParts.push(item.source);
+
+            mainBtn.innerHTML = `
+                <div class="library-card-head">
+                    <span class="library-card-title">${escapeHtml(item.name || 'Imported Protein')}</span>
+                    ${item.hasDockedLigand
+                        ? `<span class="library-card-badge docked">${escapeHtml(t('libraryDockedBadge'))}</span>`
+                        : (idBadge ? `<span class="library-card-badge protein">${escapeHtml(idBadge)}</span>` : '')}
+                </div>
+                <div class="library-card-sub">${escapeHtml(subParts.join(' · ') || 'Protein 3D Structure')}</div>
+                <div class="library-card-meta">${escapeHtml(metaParts.join(' · ') || '3D Structure')}</div>
+            `;
+
+            mainBtn.addEventListener('click', () => {
+                loadProteinFromLibrary(item);
+            });
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'library-card-del';
+            delBtn.title = t('libraryDeleteProtein');
+            delBtn.setAttribute('aria-label', `${t('libraryDeleteProtein')}: ${item.name || 'Protein'}`);
+            delBtn.textContent = '×';
+            delBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                deleteProteinFromLibrary(item.id);
+            });
+
+            card.appendChild(mainBtn);
+            card.appendChild(delBtn);
+            libraryItemsGrid.appendChild(card);
+        }
+    }
 }
 
 function buildExportMenuItems() {
@@ -2289,9 +2566,32 @@ document.addEventListener('click', (e) => {
     }
 });
 
+// Database Library Modal interactions
+openLibraryBtn?.addEventListener('click', () => {
+    openLibraryModal();
+});
+closeLibraryModalBtn?.addEventListener('click', closeLibraryModal);
+refreshLibraryBtn?.addEventListener('click', () => {
+    fetchLibraryData();
+});
+libraryModalBackdrop?.addEventListener('click', (e) => {
+    if (e.target === libraryModalBackdrop) closeLibraryModal();
+});
+libraryFolderButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+        libraryActiveFolder = btn.dataset.folder === 'proteins' ? 'proteins' : 'molecules';
+        renderLibraryModal();
+    });
+});
+librarySearchInput?.addEventListener('input', () => {
+    librarySearchQuery = librarySearchInput.value || '';
+    renderLibraryModal();
+});
+
 // Unified Import Modal interactions
 openFastaBtn.addEventListener('click', () => {
     closeExportMenu();
+    closeLibraryModal();
     openFastaModal();
 });
 closeFastaModalBtn.addEventListener('click', closeFastaModal);
@@ -2304,6 +2604,9 @@ window.addEventListener('keydown', (e) => {
         closeExportMenu();
         if (fastaModalBackdrop.classList.contains('open')) {
             closeFastaModal();
+        }
+        if (libraryModalBackdrop?.classList.contains('open')) {
+            closeLibraryModal();
         }
     }
 });

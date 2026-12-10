@@ -15,7 +15,12 @@ import {
     upsertHistory,
     deleteHistoryItem,
     clearAllHistory,
+    listProteinLibrary,
+    upsertProteinLibrary,
+    getProteinLibraryItem,
+    deleteProteinLibraryItem,
 } from './db.js';
+import { computeMoleculeInfo } from './js/chemistry.js';
 import { resolveIUPACToSMILES } from './iupacResolver.js';
 import { getReceptorAffinityProfile } from './receptorService.js';
 import { resolveProteinFromFASTA, SAMPLE_PROTEIN_FASTAS } from './proteinService.js';
@@ -131,6 +136,7 @@ export function createApp() {
 
         try {
             const result = await resolveProteinFromFASTA(fasta, { recordIndex, forceRefresh });
+            try { upsertProteinLibrary(result); } catch { /* non-fatal */ }
             res.set('Cache-Control', 'no-store');
             return res.json(result);
         } catch (err) {
@@ -356,6 +362,25 @@ export function createApp() {
             } else {
                 result = await resolveProteinFromFASTA(content, { recordIndex: 0 });
             }
+
+            // Automatically persist imported structures into SQLite Library
+            try {
+                if (result?.kind === 'protein' && result.seqHash) {
+                    upsertProteinLibrary(result);
+                } else if (result?.kind === 'molecule' && result.smiles) {
+                    const info = computeMoleculeInfo(result.molecule);
+                    upsertHistory({
+                        smiles: result.smiles,
+                        iupacName: result.iupacName || result.name,
+                        name: result.name,
+                        formula: info.formulaPretty,
+                        molecularWeight: Number(info.molecularWeight.toFixed(2)),
+                    });
+                }
+            } catch {
+                // Non-fatal library save error
+            }
+
             res.set('Cache-Control', 'no-store');
             return res.json(result);
         } catch (err) {
@@ -363,6 +388,47 @@ export function createApp() {
                 error: err?.message || `Unable to import ${format.toUpperCase()} structure`,
             });
         }
+    });
+
+    // --- SQLite Library API (Molecules & Proteins Folders) ---
+
+    app.get('/api/library', (req, res) => {
+        const limit = req.query.limit ?? 100;
+        res.set('Cache-Control', 'no-store');
+        res.json({
+            molecules: listHistory(limit),
+            proteins: listProteinLibrary(limit),
+        });
+    });
+
+    app.get('/api/library/proteins/:id', (req, res) => {
+        const id = Number.parseInt(req.params.id, 10);
+        if (!Number.isInteger(id) || String(id) !== req.params.id) {
+            return res.status(400).json({ error: 'Invalid protein library ID' });
+        }
+
+        const protein = getProteinLibraryItem(id);
+        if (!protein) {
+            return res.status(404).json({ error: 'Protein not found in library' });
+        }
+
+        res.set('Cache-Control', 'no-store');
+        return res.json(protein);
+    });
+
+    app.delete('/api/library/proteins/:id', (req, res) => {
+        const id = Number.parseInt(req.params.id, 10);
+        if (!Number.isInteger(id) || String(id) !== req.params.id) {
+            return res.status(400).json({ error: 'Invalid protein library ID' });
+        }
+
+        const deleted = deleteProteinLibraryItem(id);
+        if (!deleted) {
+            return res.status(404).json({ error: 'Protein not found in library' });
+        }
+
+        res.set('Cache-Control', 'no-store');
+        return res.json({ deleted: true, id });
     });
 
     // --- Search History REST API (SQLite) ---

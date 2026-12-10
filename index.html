@@ -26,7 +26,12 @@
         <header class="top-bar">
             <div class="top-row">
                 <div class="brand glass-panel">
-                    <div class="brand-icon" aria-hidden="true">3D</div>
+                    <div class="brand-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                            <polygon points="12 2.8 19.97 7.4 19.97 16.6 12 21.2 4.03 16.6 4.03 7.4"></polygon>
+                            <circle cx="12" cy="12" r="4.5"></circle>
+                        </svg>
+                    </div>
                     <div class="brand-text">
                         <h1>Phetamine</h1>
                         <span data-i18n="brandSubtitle">IUPAC 3D Molecular Studio</span>
@@ -47,6 +52,13 @@
                         <span>Generate</span>
                     </button>
                 </form>
+
+                <button id="openLibraryBtn" class="fasta-open-btn library-open-btn glass-panel" type="button" title="Open saved Molecules &amp; Proteins Library">
+                    <svg class="library-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                    </svg>
+                    <span data-i18n="libraryBtn">Library</span>
+                </button>
 
                 <div class="top-io-group">
                     <button id="openFastaBtn" class="fasta-open-btn glass-panel" type="button" title="Import FASTA, SDF, MOL, or PDB structure file">
@@ -290,6 +302,53 @@
                         <span data-i18n="load3dBtn">Load 3D Structure</span>
                     </button>
                 </div>
+            </div>
+        </div>
+
+        <!-- Database Library Modal (Molecules & Proteins Folders) -->
+        <div id="libraryModalBackdrop" class="modal-backdrop" aria-hidden="true">
+            <div class="library-modal glass-panel" role="dialog" aria-modal="true" aria-labelledby="libraryModalTitle">
+                <div class="modal-header">
+                    <div>
+                        <h2 id="libraryModalTitle" data-i18n="libraryModalTitle">Library</h2>
+                        <p class="modal-subtitle" data-i18n="libraryModalSubtitle">Saved molecules and imported proteins stored in SQLite</p>
+                    </div>
+                    <div class="library-header-actions">
+                        <button id="refreshLibraryBtn" class="icon-btn" type="button" title="Refresh from database">↻</button>
+                        <button id="closeLibraryModalBtn" class="icon-btn" type="button" aria-label="Close dialog">×</button>
+                    </div>
+                </div>
+
+                <div id="libraryFolderTabs" class="library-folder-tabs" role="tablist" aria-label="Library Folders">
+                    <button class="library-folder-btn active" data-folder="molecules" role="tab" aria-selected="true" type="button">
+                        <svg class="library-folder-icon mol-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                        </svg>
+                        <span data-i18n="libraryFolderMolecules">Molecules</span>
+                        <span id="libraryMolCount" class="library-folder-count">0</span>
+                    </button>
+                    <button class="library-folder-btn" data-folder="proteins" role="tab" aria-selected="false" type="button">
+                        <svg class="library-folder-icon prot-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+                        </svg>
+                        <span data-i18n="libraryFolderProteins">Proteins</span>
+                        <span id="libraryProtCount" class="library-folder-count">0</span>
+                    </button>
+                </div>
+
+                <div class="library-search-wrap">
+                    <input
+                        id="librarySearchInput"
+                        class="library-search-input"
+                        type="search"
+                        spellcheck="false"
+                        autocomplete="off"
+                        placeholder="Search by name, formula, PDB/UniProt ID, or SMILES..."
+                    />
+                </div>
+
+                <div id="libraryStatus" class="library-status" style="display: none;"></div>
+                <div id="libraryItemsGrid" class="library-grid" role="tabpanel"></div>
             </div>
         </div>
 
