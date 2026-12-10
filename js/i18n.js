@@ -9,7 +9,7 @@ let currentLang = 'en';
 
 export const TRANSLATIONS = {
     en: {
-        brandSubtitle: 'IUPAC 3D Molecular Studio',
+        brandSubtitle: '3D Molecular & Docking Studio',
         searchPlaceholder: 'Enter IUPAC name, e.g. 2-acetoxybenzoic acid, propan-2-ol, 1-phenylpropan-2-amine',
         generateBtn: 'Generate',
         resolvingBtn: 'Resolving...',
@@ -265,7 +265,7 @@ export const TRANSLATIONS = {
     },
 
     th: {
-        brandSubtitle: 'สตูดิโอโมเลกุล 3 มิติ (IUPAC / FASTA)',
+        brandSubtitle: 'สตูดิโอโมเลกุล 3 มิติ & Docking',
         searchPlaceholder: 'กรอกชื่อ IUPAC เช่น 2-acetoxybenzoic acid, propan-2-ol, 1-phenylpropan-2-amine',
         generateBtn: 'สร้างโมเลกุล',
         resolvingBtn: 'กำลังแปลง...',
