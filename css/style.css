@@ -427,6 +427,29 @@ html, body {
     background: rgba(56, 189, 248, 0.28);
 }
 
+/* Light / Dark Theme Toggle Button (Sun / Moon) */
+.theme-toggle-btn {
+    width: 38px;
+    height: 38px;
+    border-radius: var(--radius-lg);
+    color: #fbbf24;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.theme-toggle-btn svg {
+    width: 17px;
+    height: 17px;
+}
+
+.theme-toggle-btn:hover {
+    background: var(--glass-bg-hover);
+    border-color: rgba(251, 191, 36, 0.55);
+}
+
 /* Error Toast */
 .error-banner {
     display: none;
@@ -588,7 +611,7 @@ html, body {
     left: 16px;
     top: 122px;
     bottom: 84px;
-    width: 286px;
+    width: 316px;
     z-index: 15;
     display: flex;
     flex-direction: column;
@@ -621,16 +644,34 @@ html, body {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 8px;
     flex-shrink: 0;
 }
 
-.icon-btn-text {
+.screening-header .receptor-title-group {
+    min-width: 0;
+    flex: 1;
+}
+
+.screening-header .receptor-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.screening-header .receptor-count-badge,
+.screening-header .receptor-actions {
+    flex-shrink: 0;
+}
+
+.icon-btn.icon-btn-text {
     width: auto;
-    padding: 0 7px;
+    min-width: 38px;
+    padding: 0 8px;
     font-family: var(--font-mono);
     font-size: 10px;
     font-weight: 700;
+    white-space: nowrap;
 }
 
 .screening-body {
@@ -3434,4 +3475,424 @@ html, body {
     .brand-text span {
         display: none;
     }
+}
+
+/* =========================================================================
+   Light Theme (:root[data-theme="light"]) — Zero box-shadow, high contrast
+   ========================================================================= */
+:root[data-theme="light"] {
+    --bg-deep: #dfe7f1;
+    --bg-radial-1: #ffffff;
+    --bg-radial-2: #eef3f9;
+    --glass-bg: rgba(255, 255, 255, 0.86);
+    --glass-bg-hover: rgba(241, 245, 249, 0.96);
+    --glass-border: rgba(15, 23, 42, 0.12);
+    --glass-border-strong: rgba(15, 23, 42, 0.24);
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --accent: #0284c7;
+    --accent-strong: #0369a1;
+    --danger: #dc2626;
+    --danger-bg: rgba(239, 68, 68, 0.11);
+}
+
+:root[data-theme="light"] .brand-icon {
+    color: #000;
+}
+
+:root[data-theme="light"] .theme-toggle-btn {
+    color: #4f46e5;
+}
+
+:root[data-theme="light"] .theme-toggle-btn:hover {
+    border-color: rgba(79, 70, 229, 0.45);
+}
+
+:root[data-theme="light"] .lang-btn.active,
+:root[data-theme="light"] .mode-btn.active,
+:root[data-theme="light"] .protein-tab-btn.active {
+    color: #0369a1;
+    background: rgba(14, 165, 233, 0.18);
+}
+
+:root[data-theme="light"] .color-btn.active {
+    color: #6d28d9;
+    background: rgba(139, 92, 246, 0.18);
+}
+
+:root[data-theme="light"] .ligand-mode-btn.active {
+    color: #047857;
+    background: rgba(16, 185, 129, 0.18);
+}
+
+:root[data-theme="light"] .dock-group-tag {
+    color: #047857;
+}
+
+:root[data-theme="light"] .fasta-tag {
+    color: #7c3aed;
+    background: rgba(139, 92, 246, 0.12);
+    border-color: rgba(139, 92, 246, 0.3);
+}
+
+:root[data-theme="light"] .export-tag {
+    color: #047857;
+    background: rgba(16, 185, 129, 0.12);
+    border-color: rgba(16, 185, 129, 0.3);
+}
+
+:root[data-theme="light"] .library-btn-icon {
+    color: #0284c7;
+}
+
+:root[data-theme="light"] .draw-btn-icon {
+    color: #059669;
+}
+
+:root[data-theme="light"] .smiles-badge {
+    color: #0369a1;
+    background: rgba(14, 165, 233, 0.12);
+    border-color: rgba(14, 165, 233, 0.3);
+}
+
+/* Light surfaces inside cards, inputs, selects, modals */
+:root[data-theme="light"] .stat-box,
+:root[data-theme="light"] .admet-cell,
+:root[data-theme="light"] .admet-pill,
+:root[data-theme="light"] .icon-btn,
+:root[data-theme="light"] .legend-chip,
+:root[data-theme="light"] .receptor-row,
+:root[data-theme="light"] .screening-row,
+:root[data-theme="light"] .dock-result-card,
+:root[data-theme="light"] .batch-card,
+:root[data-theme="light"] .dock-pose-btn,
+:root[data-theme="light"] .dock-contact-row,
+:root[data-theme="light"] .ai-config-card,
+:root[data-theme="light"] .ai-summary-card,
+:root[data-theme="light"] .ai-empty-state,
+:root[data-theme="light"] .subtype-chip,
+:root[data-theme="light"] .batch-fill-btn,
+:root[data-theme="light"] .receptor-status,
+:root[data-theme="light"] .protein-seq-box,
+:root[data-theme="light"] .protein-meta-pill,
+:root[data-theme="light"] .protein-tab-bar,
+:root[data-theme="light"] .library-folder-btn,
+:root[data-theme="light"] .library-card,
+:root[data-theme="light"] .library-online-card,
+:root[data-theme="light"] .library-empty,
+:root[data-theme="light"] .fasta-dropzone,
+:root[data-theme="light"] .fasta-sample-chip,
+:root[data-theme="light"] .history-pill,
+:root[data-theme="light"] .dock-ligand-chip,
+:root[data-theme="light"] .dock-action-btn,
+:root[data-theme="light"] .ai-secondary-btn,
+:root[data-theme="light"] .library-online-btn,
+:root[data-theme="light"] .library-quick-chip,
+:root[data-theme="light"] .draw-tool-btn,
+:root[data-theme="light"] .draw-el-btn,
+:root[data-theme="light"] .draw-mini-btn {
+    background: rgba(241, 245, 249, 0.88);
+    border-color: rgba(15, 23, 42, 0.12);
+}
+
+:root[data-theme="light"] .dock-input,
+:root[data-theme="light"] .batch-textarea,
+:root[data-theme="light"] .fasta-textarea,
+:root[data-theme="light"] .library-search-input,
+:root[data-theme="light"] .library-provider-select,
+:root[data-theme="light"] .protein-record-select,
+:root[data-theme="light"] .ai-model-select,
+:root[data-theme="light"] .ai-prompt-box,
+:root[data-theme="light"] .draw-iupac-input,
+:root[data-theme="light"] .draw-smiles-box {
+    background: #ffffff;
+    border-color: rgba(15, 23, 42, 0.16);
+    color: #0f172a;
+}
+
+:root[data-theme="light"] .history-pill:hover,
+:root[data-theme="light"] .dock-ligand-chip:hover,
+:root[data-theme="light"] .library-card:hover,
+:root[data-theme="light"] .library-online-card:hover,
+:root[data-theme="light"] .library-folder-btn:hover,
+:root[data-theme="light"] .screening-row:hover,
+:root[data-theme="light"] .dock-pose-btn:hover,
+:root[data-theme="light"] .draw-tool-btn:hover,
+:root[data-theme="light"] .draw-el-btn:hover {
+    background: rgba(226, 232, 240, 0.88);
+}
+
+:root[data-theme="light"] .history-pill.active,
+:root[data-theme="light"] .dock-ligand-chip.active,
+:root[data-theme="light"] .screening-row.active,
+:root[data-theme="light"] .dock-pose-btn.active,
+:root[data-theme="light"] .library-card.active,
+:root[data-theme="light"] .library-folder-btn.active,
+:root[data-theme="light"] .draw-tool-btn.active {
+    background: rgba(14, 165, 233, 0.14);
+    border-color: rgba(2, 132, 199, 0.55);
+    color: #0369a1;
+}
+
+:root[data-theme="light"] .dock-engine-tag {
+    color: #6d28d9;
+    background: rgba(139, 92, 246, 0.13);
+    border-color: rgba(124, 58, 237, 0.32);
+}
+
+:root[data-theme="light"] .dock-action-btn.danger:hover {
+    color: #b91c1c;
+    background: rgba(239, 68, 68, 0.12);
+    border-color: rgba(220, 38, 38, 0.4);
+}
+
+:root[data-theme="light"] .library-folder-btn[data-folder="proteins"].active,
+:root[data-theme="light"] .library-card.protein-card.active {
+    background: rgba(139, 92, 246, 0.14);
+    border-color: rgba(124, 58, 237, 0.55);
+    color: #6d28d9;
+}
+
+:root[data-theme="light"] .library-folder-btn[data-folder="online"].active,
+:root[data-theme="light"] .draw-el-btn.active {
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(5, 150, 105, 0.55);
+    color: #047857;
+}
+
+:root[data-theme="light"] .mode-group {
+    background: rgba(241, 245, 249, 0.85);
+    border-color: rgba(15, 23, 42, 0.12);
+}
+
+:root[data-theme="light"] .dock-btn:hover,
+:root[data-theme="light"] .icon-btn:hover {
+    background: rgba(15, 23, 42, 0.08);
+    color: #0f172a;
+}
+
+:root[data-theme="light"] .dock-btn.active {
+    color: #0369a1;
+    background: rgba(14, 165, 233, 0.16);
+}
+
+:root[data-theme="light"] .modal-backdrop {
+    background: rgba(15, 23, 42, 0.42);
+}
+
+/* Crisp contrast for colored badges, scores & semantic text in Light Theme */
+:root[data-theme="light"] .error-banner {
+    background: #fef2f2;
+    border-color: #fca5a5;
+    color: #b91c1c;
+}
+
+:root[data-theme="light"] .mol-category,
+:root[data-theme="light"] .receptor-count-badge,
+:root[data-theme="light"] .library-card-badge,
+:root[data-theme="light"] .draw-angle-badge {
+    color: #0369a1;
+    background: rgba(14, 165, 233, 0.13);
+    border-color: rgba(2, 132, 199, 0.3);
+}
+
+:root[data-theme="light"] .library-card-badge.protein {
+    color: #6d28d9;
+    background: rgba(139, 92, 246, 0.13);
+    border-color: rgba(124, 58, 237, 0.3);
+}
+
+:root[data-theme="light"] .library-card-badge.docked,
+:root[data-theme="light"] .admet-bbb-badge.bbb-high,
+:root[data-theme="light"] .admet-pill.pass,
+:root[data-theme="light"] .dock-engine-tag.vina {
+    color: #047857;
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(5, 150, 105, 0.35);
+}
+
+:root[data-theme="light"] .admet-bbb-badge.bbb-moderate,
+:root[data-theme="light"] .admet-pill.warn,
+:root[data-theme="light"] .admet-val.warn {
+    color: #b45309;
+    border-color: rgba(217, 119, 6, 0.4);
+}
+
+:root[data-theme="light"] .admet-bbb-badge.bbb-low,
+:root[data-theme="light"] .admet-pill.fail,
+:root[data-theme="light"] .admet-val.fail {
+    color: #b91c1c;
+    border-color: rgba(220, 38, 38, 0.4);
+}
+
+:root[data-theme="light"] .receptor-link,
+:root[data-theme="light"] .draw-smiles-box,
+:root[data-theme="light"] .dock-toast-percent,
+:root[data-theme="light"] .dock-pose-score,
+:root[data-theme="light"] .screening-score,
+:root[data-theme="light"] .library-card-dock {
+    color: #0369a1;
+}
+
+:root[data-theme="light"] .dock-toast.state-queued .dock-toast-percent { color: #b45309; }
+:root[data-theme="light"] .dock-toast.state-completed .dock-toast-percent { color: #047857; }
+:root[data-theme="light"] .dock-toast.state-failed .dock-toast-percent { color: #b91c1c; }
+
+:root[data-theme="light"] .library-status {
+    background: rgba(14, 165, 233, 0.12);
+    border-color: rgba(2, 132, 199, 0.3);
+    color: #0369a1;
+}
+
+:root[data-theme="light"] .library-status.success,
+:root[data-theme="light"] .draw-save-notice.success {
+    background: rgba(16, 185, 129, 0.13);
+    border-color: rgba(5, 150, 105, 0.35);
+    color: #047857;
+}
+
+:root[data-theme="light"] .library-status.error,
+:root[data-theme="light"] .draw-save-notice.error {
+    background: #fef2f2;
+    border-color: #fca5a5;
+    color: #b91c1c;
+}
+
+:root[data-theme="light"] .ai-summary-meta { color: #6d28d9; }
+:root[data-theme="light"] .ai-markdown h3,
+:root[data-theme="light"] .ai-markdown h4 { color: #0369a1; }
+:root[data-theme="light"] .ai-markdown li { color: #1e293b; }
+:root[data-theme="light"] .ai-markdown strong { color: #0f172a; }
+:root[data-theme="light"] .ai-markdown code {
+    background: rgba(14, 165, 233, 0.1);
+    border-color: rgba(2, 132, 199, 0.22);
+    color: #0369a1;
+}
+
+:root[data-theme="light"] .dock-tag-hbond { color: #0284c7; }
+:root[data-theme="light"] .dock-tag-salt { color: #db2777; }
+:root[data-theme="light"] .dock-tag-hydro { color: #d97706; }
+
+:root[data-theme="light"] .aa-hydrophobic { color: #2563eb; }
+:root[data-theme="light"] .aa-polar       { color: #059669; }
+:root[data-theme="light"] .aa-positive    { color: #db2777; }
+:root[data-theme="light"] .aa-negative    { color: #ea580c; }
+:root[data-theme="light"] .aa-special     { color: #a16207; }
+
+/* 3D Overlay Atom Labels in Light Theme */
+:root[data-theme="light"] .atom-label {
+    background: rgba(255, 255, 255, 0.92);
+    color: #0f172a;
+    border-color: rgba(15, 23, 42, 0.25);
+}
+:root[data-theme="light"] .atom-label.atom-el-o { color: #b91c1c; border-color: rgba(220, 38, 38, 0.6); }
+:root[data-theme="light"] .atom-label.atom-el-n { color: #1d4ed8; border-color: rgba(37, 99, 235, 0.6); }
+:root[data-theme="light"] .atom-label.atom-el-s { color: #a16207; border-color: rgba(202, 138, 4, 0.65); }
+:root[data-theme="light"] .atom-label.atom-el-cl,
+:root[data-theme="light"] .atom-label.atom-el-f { color: #15803d; border-color: rgba(22, 163, 74, 0.6); }
+:root[data-theme="light"] .atom-label.pocket-hbond { color: #0369a1; }
+:root[data-theme="light"] .atom-label.pocket-salt-bridge { color: #be185d; }
+:root[data-theme="light"] .atom-label.pocket-hydrophobic { color: #b45309; }
+
+/* Draw page (/draw) crisp paper-white canvas & bold element buttons in Light Theme */
+:root[data-theme="light"] .draw-canvas-wrap {
+    background: #ffffff;
+    border-color: rgba(15, 23, 42, 0.14);
+}
+
+:root[data-theme="light"] .draw-secondary-btn {
+    color: #0369a1;
+    background: rgba(14, 165, 233, 0.12);
+    border-color: rgba(2, 132, 199, 0.35);
+}
+
+:root[data-theme="light"] .draw-secondary-btn:hover:not(:disabled) {
+    color: #ffffff;
+    background: #0284c7;
+    border-color: #0284c7;
+}
+
+:root[data-theme="light"] .library-online-btn.primary {
+    color: #0369a1;
+    background: rgba(14, 165, 233, 0.14);
+    border-color: rgba(2, 132, 199, 0.4);
+}
+
+:root[data-theme="light"] .library-online-btn.primary:hover:not(:disabled) {
+    color: #ffffff;
+    background: #0284c7;
+}
+
+:root[data-theme="light"] .draw-el-btn.el-c  { color: #0f172a; }
+:root[data-theme="light"] .draw-el-btn.el-n  { color: #2563eb; }
+:root[data-theme="light"] .draw-el-btn.el-o  { color: #dc2626; }
+:root[data-theme="light"] .draw-el-btn.el-s  { color: #a16207; }
+:root[data-theme="light"] .draw-el-btn.el-p  { color: #ea580c; }
+:root[data-theme="light"] .draw-el-btn.el-f,
+:root[data-theme="light"] .draw-el-btn.el-cl { color: #16a34a; }
+:root[data-theme="light"] .draw-el-btn.el-br { color: #a21caf; }
+:root[data-theme="light"] .draw-el-btn.el-i  { color: #7e22ce; }
+
+/* Remaining semantic text & hover contrast fixes in Light Theme */
+:root[data-theme="light"] .mol-formula,
+:root[data-theme="light"] .history-pill.active .pill-sub,
+:root[data-theme="light"] .library-card-dock:hover,
+:root[data-theme="light"] .draw-zoom-btn:hover,
+:root[data-theme="light"] .draw-zoom-pct:hover {
+    color: #0369a1;
+}
+
+:root[data-theme="light"] .history-pill-del:hover,
+:root[data-theme="light"] .receptor-status.error,
+:root[data-theme="light"] .draw-action-btn.danger:hover:not(:disabled),
+:root[data-theme="light"] .draw-tool-btn.danger-tool.active {
+    color: #b91c1c;
+}
+
+:root[data-theme="light"] .receptor-status.error {
+    background: #fef2f2;
+    border-color: #fca5a5;
+}
+
+:root[data-theme="light"] .screening-rank.rank-1 {
+    color: #b45309;
+    background: rgba(245, 158, 11, 0.16);
+}
+
+:root[data-theme="light"] .screening-rank.rank-2 {
+    color: #334155;
+    background: rgba(100, 116, 139, 0.16);
+}
+
+:root[data-theme="light"] .screening-rank.rank-3 {
+    color: #c2410c;
+    background: rgba(234, 88, 12, 0.14);
+}
+
+:root[data-theme="light"] .receptor-value-badge.tier-very-high {
+    color: #047857;
+    background: rgba(16, 185, 129, 0.15);
+    border-color: rgba(5, 150, 105, 0.35);
+}
+
+:root[data-theme="light"] .receptor-value-badge.tier-high {
+    color: #0369a1;
+    background: rgba(14, 165, 233, 0.14);
+    border-color: rgba(2, 132, 199, 0.35);
+}
+
+:root[data-theme="light"] .receptor-value-badge.tier-moderate {
+    color: #b45309;
+    background: rgba(245, 158, 11, 0.16);
+    border-color: rgba(217, 119, 6, 0.35);
+}
+
+:root[data-theme="light"] .library-folder-icon.prot-folder {
+    color: #7c3aed;
+}
+
+:root[data-theme="light"] .library-quick-chip:hover,
+:root[data-theme="light"] .library-online-btn:hover:not(:disabled) {
+    color: #047857;
 }

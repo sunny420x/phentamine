@@ -18,6 +18,7 @@ import { getElementData, hexToCss, computeMoleculeInfo } from './chemistry.js';
 import { parseSMILES } from './smilesParser.js';
 import { graphToSMILES, getAtomValenceInfo, smilesTo2DGraph } from './smilesWriter.js';
 import { initLanguage, getLanguage, setLanguage, t } from './i18n.js';
+import { initTheme, isLightTheme, toggleTheme, updateThemeToggleButton, watchSystemTheme } from './theme.js';
 
 const BOND_LEN = 56;
 const SNAP_RADIUS = 18;
@@ -39,6 +40,7 @@ const ctx = canvas.getContext('2d');
 const toolButtons = document.querySelectorAll('[data-tool]');
 const elementButtons = document.querySelectorAll('[data-element]');
 const langButtons = document.querySelectorAll('.lang-btn');
+const themeToggleBtn = document.getElementById('themeToggleBtn');
 const undoBtn = document.getElementById('undoBtn');
 const redoBtn = document.getElementById('redoBtn');
 const centerBtn = document.getElementById('centerBtn');
@@ -673,6 +675,17 @@ function resizeCanvas() {
 }
 
 function getElementColorCss(el) {
+    if (isLightTheme()) {
+        if (el === 'C') return '#0f172a';
+        if (el === 'N') return '#2563eb';
+        if (el === 'O') return '#dc2626';
+        if (el === 'S') return '#a16207';
+        if (el === 'P') return '#ea580c';
+        if (el === 'F' || el === 'Cl') return '#16a34a';
+        if (el === 'Br') return '#a21caf';
+        if (el === 'I') return '#7e22ce';
+        return '#0f172a';
+    }
     if (el === 'C') return '#e2e8f0';
     if (el === 'N') return '#60a5fa';
     if (el === 'O') return '#f87171';
@@ -827,12 +840,19 @@ function shouldDrawAtomLabel(atom) {
 function draw() {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
+    const light = isLightTheme();
+    const defaultBondColor = light ? '#0f172a' : '#cbd5e1';
+    const accentColor = light ? '#0284c7' : '#38bdf8';
+    const snapColor = light ? '#059669' : '#34d399';
+    const dangerColor = light ? '#dc2626' : '#f87171';
+    const labelHaloColor = light ? '#ffffff' : '#0b1222';
+
     ctx.clearRect(0, 0, w, h);
 
     // Subtle dot grid synced to canvas zoom & pan
     const gridStep = 28 * viewZoom;
     if (gridStep >= 10) {
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+        ctx.fillStyle = light ? 'rgba(15, 23, 42, 0.14)' : 'rgba(148, 163, 184, 0.14)';
         const offX = ((viewPanX % gridStep) + gridStep) % gridStep;
         const offY = ((viewPanY % gridStep) + gridStep) % gridStep;
         for (let gx = offX; gx < w; gx += gridStep) {
@@ -845,7 +865,7 @@ function draw() {
     // Empty-canvas helper watermark (always screen-centered)
     if (atoms.length === 0 && !dragState) {
         ctx.save();
-        ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
+        ctx.fillStyle = light ? 'rgba(71, 85, 105, 0.6)' : 'rgba(148, 163, 184, 0.45)';
         ctx.font = '500 14px Inter, "IBM Plex Sans Thai", sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(t('drawCanvasHint'), w / 2, h / 2);
@@ -868,7 +888,7 @@ function draw() {
                 const p1 = preview.pts[e.fromIdx];
                 const p2 = preview.pts[e.toIdx];
                 drawBondLine(p1, p2, e.order, {
-                    color: '#38bdf8',
+                    color: accentColor,
                     alpha: 0.72,
                     dashed: true,
                     ringCentroid: e.order === 2 ? pCentroid : null,
@@ -877,7 +897,7 @@ function draw() {
             for (const p of preview.pts) {
                 ctx.beginPath();
                 ctx.arc(p.x, p.y, p.existingAtom ? 7 : 3.5, 0, Math.PI * 2);
-                ctx.fillStyle = p.existingAtom ? 'rgba(52, 211, 153, 0.45)' : 'rgba(56, 189, 248, 0.6)';
+                ctx.fillStyle = p.existingAtom ? 'rgba(16, 185, 129, 0.45)' : 'rgba(2, 132, 199, 0.5)';
                 ctx.fill();
             }
         }
@@ -890,8 +910,8 @@ function draw() {
         if (!a1 || !a2) continue;
         const isHovered = hoverBond === b;
         const color = isHovered
-            ? (activeTool === 'erase' ? '#f87171' : '#38bdf8')
-            : '#cbd5e1';
+            ? (activeTool === 'erase' ? dangerColor : accentColor)
+            : defaultBondColor;
         const ringCentroid = b.order === 2 ? findSmallestRingCentroid(b) : null;
         drawBondLine(a1, a2, b.order, { color, ringCentroid });
     }
@@ -903,11 +923,11 @@ function draw() {
             startAtom,
             { x: snapped.x, y: snapped.y, element: targetElement, charge: 0 },
             bondOrder,
-            { color: snapped.targetAtom ? '#34d399' : '#38bdf8', alpha: 0.9, dashed: !snapped.targetAtom }
+            { color: snapped.targetAtom ? snapColor : accentColor, alpha: 0.9, dashed: !snapped.targetAtom }
         );
         ctx.beginPath();
         ctx.arc(snapped.x, snapped.y, snapped.targetAtom ? 11 : 5, 0, Math.PI * 2);
-        ctx.strokeStyle = snapped.targetAtom ? '#34d399' : '#38bdf8';
+        ctx.strokeStyle = snapped.targetAtom ? snapColor : accentColor;
         ctx.lineWidth = 2;
         ctx.stroke();
 
@@ -931,10 +951,10 @@ function draw() {
             ctx.beginPath();
             ctx.arc(a.x, a.y, 12, 0, Math.PI * 2);
             ctx.fillStyle = activeTool === 'erase'
-                ? 'rgba(248, 113, 113, 0.25)'
-                : 'rgba(56, 189, 248, 0.22)';
+                ? 'rgba(239, 68, 68, 0.22)'
+                : 'rgba(14, 165, 233, 0.2)';
             ctx.fill();
-            ctx.strokeStyle = activeTool === 'erase' ? '#f87171' : '#38bdf8';
+            ctx.strokeStyle = activeTool === 'erase' ? dangerColor : accentColor;
             ctx.lineWidth = 1.6;
             ctx.stroke();
         }
@@ -957,10 +977,10 @@ function draw() {
             else if (a.charge > 1) label += `+${a.charge}`;
             else if (a.charge < -1) label += `${a.charge}`;
 
-            // Dark halo behind label so lines don't clutter text
+            // Halo behind label so bond lines don't clutter text
             ctx.beginPath();
             ctx.arc(a.x, a.y, 11, 0, Math.PI * 2);
-            ctx.fillStyle = '#0b1222';
+            ctx.fillStyle = labelHaloColor;
             ctx.fill();
 
             ctx.fillStyle = getElementColorCss(a.element);
@@ -972,7 +992,7 @@ function draw() {
             // Crisp hover indicator on carbon corners (keep corners clean when idle!)
             ctx.beginPath();
             ctx.arc(a.x, a.y, 3.5, 0, Math.PI * 2);
-            ctx.fillStyle = '#38bdf8';
+            ctx.fillStyle = accentColor;
             ctx.fill();
         }
     }
@@ -1339,6 +1359,10 @@ function applyTranslations() {
     langButtons.forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.lang === getLanguage());
     });
+    updateThemeToggleButton(themeToggleBtn, {
+        toLightLabel: t('themeToLight'),
+        toDarkLabel: t('themeToDark'),
+    });
     if (!currentSmiles && iupacStatus) {
         iupacStatus.textContent = t('drawEmptyHint');
     }
@@ -1354,8 +1378,26 @@ langButtons.forEach((btn) => {
     });
 });
 
+themeToggleBtn?.addEventListener('click', () => {
+    toggleTheme();
+    updateThemeToggleButton(themeToggleBtn, {
+        toLightLabel: t('themeToLight'),
+        toDarkLabel: t('themeToDark'),
+    });
+    draw();
+});
+
+watchSystemTheme(() => {
+    updateThemeToggleButton(themeToggleBtn, {
+        toLightLabel: t('themeToLight'),
+        toDarkLabel: t('themeToDark'),
+    });
+    draw();
+});
+
 // Boot
 function boot() {
+    initTheme();
     initLanguage();
     applyTranslations();
     resizeCanvas();

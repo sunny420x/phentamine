@@ -16,6 +16,7 @@ import { generate3DCoordinates } from './layout3d.js';
 import { MoleculeRenderer3D } from './renderer3d.js';
 import { initLanguage, getLanguage, setLanguage, t, translatePotencyTier } from './i18n.js';
 import { serializeAppStateToParams, parseAppStateFromSearch } from './urlState.js';
+import { initTheme, toggleTheme, updateThemeToggleButton, watchSystemTheme } from './theme.js';
 
 // DOM Elements
 const canvas = document.getElementById('mainCanvas');
@@ -103,6 +104,7 @@ const openFastaBtn = document.getElementById('openFastaBtn');
 const exportMenuBtn = document.getElementById('exportMenuBtn');
 const exportMenu = document.getElementById('exportMenu');
 const langButtons = document.querySelectorAll('.lang-btn');
+const themeToggleBtn = document.getElementById('themeToggleBtn');
 const fastaModalBackdrop = document.getElementById('fastaModalBackdrop');
 const libraryModalBackdrop = document.getElementById('libraryModalBackdrop');
 const closeLibraryModalBtn = document.getElementById('closeLibraryModalBtn');
@@ -239,6 +241,10 @@ function applyStaticTranslations() {
     }
     langButtons.forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.lang === getLanguage());
+    });
+    updateThemeToggleButton(themeToggleBtn, {
+        toLightLabel: t('themeToLight'),
+        toDarkLabel: t('themeToDark'),
     });
 }
 
@@ -3334,6 +3340,21 @@ langButtons.forEach((btn) => {
     });
 });
 
+themeToggleBtn?.addEventListener('click', () => {
+    toggleTheme();
+    updateThemeToggleButton(themeToggleBtn, {
+        toLightLabel: t('themeToLight'),
+        toDarkLabel: t('themeToDark'),
+    });
+});
+
+watchSystemTheme(() => {
+    updateThemeToggleButton(themeToggleBtn, {
+        toLightLabel: t('themeToLight'),
+        toDarkLabel: t('themeToDark'),
+    });
+});
+
 // Export Dropdown interactions
 exportMenuBtn.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -3519,6 +3540,7 @@ function hydrateInitialHistory() {
 
 // Boot
 async function boot() {
+    initTheme();
     initLanguage();
     applyStaticTranslations();
     initFastaSamples();
