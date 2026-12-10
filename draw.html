@@ -152,6 +152,11 @@
             <!-- Center Interactive 2D Canvas -->
             <section class="draw-canvas-wrap glass-panel" aria-label="2D Molecule Drawing Canvas">
                 <canvas id="drawCanvas"></canvas>
+                <div class="draw-zoom-controls glass-panel" role="group" aria-label="Canvas Zoom Controls">
+                    <button id="zoomOutBtn" class="draw-zoom-btn" type="button" title="Zoom Out (Ctrl + −)">−</button>
+                    <button id="zoomResetBtn" class="draw-zoom-pct" type="button" title="Reset Zoom (Ctrl + 0)">100%</button>
+                    <button id="zoomInBtn" class="draw-zoom-btn" type="button" title="Zoom In (Ctrl + +)">+</button>
+                </div>
             </section>
 
             <!-- Right Live Preview Sidebar (IUPAC + SMILES + Save to Library) -->

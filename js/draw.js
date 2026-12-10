@@ -52,6 +52,16 @@ const saveLibraryBtn = document.getElementById('saveLibraryBtn');
 const open3dBtn = document.getElementById('open3dBtn');
 const saveNotice = document.getElementById('drawSaveNotice');
 const angleBadge = document.getElementById('drawAngleBadge');
+const zoomOutBtn = document.getElementById('zoomOutBtn');
+const zoomResetBtn = document.getElementById('zoomResetBtn');
+const zoomInBtn = document.getElementById('zoomInBtn');
+
+// Canvas Camera (Zoom & Pan isolated to #drawCanvas only)
+const MIN_ZOOM = 0.35;
+const MAX_ZOOM = 3.5;
+let viewZoom = 1.0;
+let viewPanX = 0;
+let viewPanY = 0;
 
 // Graph State
 let atoms = []; // [{ id, x, y, element, charge }]
@@ -143,7 +153,7 @@ function findBondBetween(idA, idB) {
     ) || null;
 }
 
-function findAtomNear(x, y, radius = ATOM_HIT_RADIUS, excludeId = null) {
+function findAtomNear(x, y, radius = ATOM_HIT_RADIUS / viewZoom, excludeId = null) {
     let best = null;
     let bestD = radius;
     for (const a of atoms) {
@@ -166,15 +176,16 @@ function pointToSegmentDist(px, py, x1, y1, x2, y2) {
     return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
-function findBondNear(x, y, maxDist = BOND_HIT_DIST) {
+function findBondNear(x, y, maxDist = BOND_HIT_DIST / viewZoom) {
     let best = null;
     let bestD = maxDist;
+    const endClearance = 12 / viewZoom;
     for (const b of bonds) {
         const a1 = getAtomById(b.from);
         const a2 = getAtomById(b.to);
         if (!a1 || !a2) continue;
         // Ignore the very ends near atoms so atom clicks always win
-        if (Math.hypot(x - a1.x, y - a1.y) < 12 || Math.hypot(x - a2.x, y - a2.y) < 12) continue;
+        if (Math.hypot(x - a1.x, y - a1.y) < endClearance || Math.hypot(x - a2.x, y - a2.y) < endClearance) continue;
         const d = pointToSegmentDist(x, y, a1.x, a1.y, a2.x, a2.y);
         if (d < bestD) {
             bestD = d;
@@ -440,8 +451,54 @@ function deleteBond(bond) {
     // Clean up completely orphaned carbon atoms? Keep standalone heteroatoms, clean only isolated vertices if desired — actually keeping clicked atoms avoids surprise deletion.
 }
 
+function updateZoomLabel() {
+    if (zoomResetBtn) {
+        zoomResetBtn.textContent = `${Math.round(viewZoom * 100)}%`;
+    }
+}
+
+function screenToWorld(sx, sy) {
+    return {
+        x: (sx - viewPanX) / viewZoom,
+        y: (sy - viewPanY) / viewZoom,
+    };
+}
+
+function zoomAtScreenPoint(nextZoom, anchorX, anchorY) {
+    const clamped = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, nextZoom));
+    if (Math.abs(clamped - viewZoom) < 0.001) return;
+    const worldX = (anchorX - viewPanX) / viewZoom;
+    const worldY = (anchorY - viewPanY) / viewZoom;
+    viewZoom = clamped;
+    viewPanX = anchorX - worldX * viewZoom;
+    viewPanY = anchorY - worldY * viewZoom;
+    updateZoomLabel();
+    draw();
+}
+
+function zoomByFactor(factor, anchorX = null, anchorY = null) {
+    const ax = anchorX ?? (canvas.clientWidth || 800) / 2;
+    const ay = anchorY ?? (canvas.clientHeight || 600) / 2;
+    zoomAtScreenPoint(viewZoom * factor, ax, ay);
+}
+
+function resetCanvasZoom() {
+    const ax = (canvas.clientWidth || 800) / 2;
+    const ay = (canvas.clientHeight || 600) / 2;
+    zoomAtScreenPoint(1.0, ax, ay);
+}
+
 function centerGraphOnCanvas() {
-    if (atoms.length === 0) return;
+    const w = canvas.clientWidth || 800;
+    const h = canvas.clientHeight || 600;
+    if (atoms.length === 0) {
+        viewZoom = 1.0;
+        viewPanX = 0;
+        viewPanY = 0;
+        updateZoomLabel();
+        draw();
+        return;
+    }
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const a of atoms) {
         if (a.x < minX) minX = a.x;
@@ -449,14 +506,13 @@ function centerGraphOnCanvas() {
         if (a.y < minY) minY = a.y;
         if (a.y > maxY) maxY = a.y;
     }
-    const w = canvas.clientWidth || 800;
-    const h = canvas.clientHeight || 600;
-    const dx = w / 2 - (minX + maxX) / 2;
-    const dy = h / 2 - (minY + maxY) / 2;
-    for (const a of atoms) {
-        a.x += dx;
-        a.y += dy;
-    }
+    const graphW = Math.max(80, maxX - minX + 120);
+    const graphH = Math.max(80, maxY - minY + 120);
+    const fitZoom = Math.min(1.0, (w - 40) / graphW, (h - 40) / graphH);
+    viewZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, fitZoom));
+    viewPanX = w / 2 - ((minX + maxX) / 2) * viewZoom;
+    viewPanY = h / 2 - ((minY + maxY) / 2) * viewZoom;
+    updateZoomLabel();
     draw();
 }
 
@@ -695,16 +751,20 @@ function draw() {
     const h = canvas.clientHeight;
     ctx.clearRect(0, 0, w, h);
 
-    // Subtle dot grid
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
-    const gridStep = 28;
-    for (let gx = gridStep / 2; gx < w; gx += gridStep) {
-        for (let gy = gridStep / 2; gy < h; gy += gridStep) {
-            ctx.fillRect(gx, gy, 1.3, 1.3);
+    // Subtle dot grid synced to canvas zoom & pan
+    const gridStep = 28 * viewZoom;
+    if (gridStep >= 10) {
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+        const offX = ((viewPanX % gridStep) + gridStep) % gridStep;
+        const offY = ((viewPanY % gridStep) + gridStep) % gridStep;
+        for (let gx = offX; gx < w; gx += gridStep) {
+            for (let gy = offY; gy < h; gy += gridStep) {
+                ctx.fillRect(gx, gy, 1.3, 1.3);
+            }
         }
     }
 
-    // Empty-canvas helper watermark
+    // Empty-canvas helper watermark (always screen-centered)
     if (atoms.length === 0 && !dragState) {
         ctx.save();
         ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
@@ -713,6 +773,10 @@ function draw() {
         ctx.fillText(t('drawCanvasHint'), w / 2, h / 2);
         ctx.restore();
     }
+
+    ctx.save();
+    ctx.translate(viewPanX, viewPanY);
+    ctx.scale(viewZoom, viewZoom);
 
     // 1. Draw Ring Template live ghost preview
     if (pointerInside && !dragState && RING_SPECS[activeTool]) {
@@ -824,13 +888,19 @@ function draw() {
             ctx.fill();
         }
     }
+    ctx.restore();
 }
 
 // --- Pointer Event Handling ---
 
-function getCanvasCoords(e) {
+function getScreenCoords(e) {
     const rect = canvas.getBoundingClientRect();
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+}
+
+function getCanvasCoords(e) {
+    const s = getScreenCoords(e);
+    return screenToWorld(s.x, s.y);
 }
 
 function getActiveBondOrder() {
@@ -844,12 +914,13 @@ function getTargetElementForBond() {
 }
 
 canvas.addEventListener('pointerdown', (e) => {
-    const pos = getCanvasCoords(e);
+    const screenPos = getScreenCoords(e);
+    const pos = screenToWorld(screenPos.x, screenPos.y);
     pointerPos = pos;
 
     // Middle-click or Right-click -> Pan entire canvas
     if (e.button === 1 || e.button === 2) {
-        dragState = { mode: 'pan', lastX: pos.x, lastY: pos.y };
+        dragState = { mode: 'pan', lastX: screenPos.x, lastY: screenPos.y };
         canvas.setPointerCapture(e.pointerId);
         return;
     }
@@ -896,7 +967,7 @@ canvas.addEventListener('pointerdown', (e) => {
             dragState = { mode: 'move', atom: hitAtom };
             canvas.setPointerCapture(e.pointerId);
         } else {
-            dragState = { mode: 'pan', lastX: pos.x, lastY: pos.y };
+            dragState = { mode: 'pan', lastX: screenPos.x, lastY: screenPos.y };
             canvas.setPointerCapture(e.pointerId);
         }
         return;
@@ -955,20 +1026,19 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
-    const pos = getCanvasCoords(e);
+    const screenPos = getScreenCoords(e);
+    const pos = screenToWorld(screenPos.x, screenPos.y);
     pointerPos = pos;
     pointerInside = true;
 
     if (dragState) {
         if (dragState.mode === 'pan') {
-            const dx = pos.x - dragState.lastX;
-            const dy = pos.y - dragState.lastY;
-            dragState.lastX = pos.x;
-            dragState.lastY = pos.y;
-            for (const a of atoms) {
-                a.x += dx;
-                a.y += dy;
-            }
+            const dx = screenPos.x - dragState.lastX;
+            const dy = screenPos.y - dragState.lastY;
+            dragState.lastX = screenPos.x;
+            dragState.lastY = screenPos.y;
+            viewPanX += dx;
+            viewPanY += dy;
             draw();
             return;
         }
@@ -1054,6 +1124,20 @@ canvas.addEventListener('pointerleave', () => {
 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
+// Ctrl (or Cmd / trackpad pinch) + Mouse Wheel zooms ONLY the drawing canvas around cursor
+canvas.addEventListener('wheel', (e) => {
+    if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const s = getScreenCoords(e);
+        const factor = Math.exp(-e.deltaY * 0.0025);
+        zoomByFactor(factor, s.x, s.y);
+    }
+}, { passive: false });
+
+zoomInBtn?.addEventListener('click', () => zoomByFactor(1.18));
+zoomOutBtn?.addEventListener('click', () => zoomByFactor(1 / 1.18));
+zoomResetBtn?.addEventListener('click', resetCanvasZoom);
+
 // --- Toolbar & UI Wiring ---
 
 function selectTool(tool) {
@@ -1113,8 +1197,25 @@ open3dBtn?.addEventListener('click', openCurrentIn3DStudio);
 
 // Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
-    if (document.activeElement === iupacInput) return;
     const mod = e.metaKey || e.ctrlKey;
+    // Ctrl/Cmd + (+ / = / - / 0) zooms ONLY the drawing canvas (overrides browser page zoom)
+    if (mod && (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd')) {
+        e.preventDefault();
+        zoomByFactor(1.18);
+        return;
+    }
+    if (mod && (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract')) {
+        e.preventDefault();
+        zoomByFactor(1 / 1.18);
+        return;
+    }
+    if (mod && (e.key === '0' || e.code === 'Numpad0')) {
+        e.preventDefault();
+        resetCanvasZoom();
+        return;
+    }
+
+    if (document.activeElement === iupacInput) return;
     if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) doRedo();

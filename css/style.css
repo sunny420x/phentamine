@@ -3163,6 +3163,51 @@ html, body {
     cursor: crosshair;
 }
 
+.draw-zoom-controls {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    z-index: 5;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border-radius: var(--radius-md);
+}
+
+.draw-zoom-btn,
+.draw-zoom-pct {
+    height: 28px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-weight: 700;
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease;
+}
+
+.draw-zoom-btn {
+    width: 28px;
+    font-size: 15px;
+    display: grid;
+    place-items: center;
+}
+
+.draw-zoom-pct {
+    min-width: 48px;
+    padding: 0 6px;
+    font-size: 11px;
+    color: var(--text-primary);
+}
+
+.draw-zoom-btn:hover,
+.draw-zoom-pct:hover {
+    color: #fff;
+    background: rgba(56, 189, 248, 0.22);
+}
+
 .draw-sidebar {
     border-radius: var(--radius-lg);
     padding: 16px;
