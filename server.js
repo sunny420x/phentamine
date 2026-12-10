@@ -601,7 +601,9 @@ export function createApp() {
     return app;
 }
 
-const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === __filename;
+const isDirectRun = Boolean(process.argv[1]) && path.resolve(process.argv[1]) === __filename;
+const isPm2Target = Boolean(process.env.pm_exec_path) && path.resolve(process.env.pm_exec_path) === __filename;
+const isMainModule = isDirectRun || isPm2Target;
 if (isMainModule) {
     loadDotEnv();
     const HOST = (process.env.HOST || '127.0.0.1').trim() || '127.0.0.1';
