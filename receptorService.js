@@ -582,7 +582,7 @@ export async function getReceptorAffinityProfile(rawSmiles, { forceRefresh = fal
             smiles,
             status: 'offline',
             source: 'ChEMBL',
-            error: 'ไม่สามารถเชื่อมต่อ PubChem / ChEMBL API ได้ในขณะนี้ (ตรวจสอบอินเทอร์เน็ตแล้วลองใหม่)',
+            error: 'Unable to connect to PubChem / ChEMBL API right now. Please check your connection and retry.',
             detail: err?.message || String(err),
             inchikey: null,
             pubchemCid: null,

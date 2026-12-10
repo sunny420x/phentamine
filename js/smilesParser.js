@@ -40,7 +40,7 @@ function parseBracketAtom(str, startIdx) {
     const isotope = isotopeStr ? parseInt(isotopeStr, 10) : null;
 
     // 2. Element symbol (aromatic lowercase or standard 1-2 letter)
-    if (i >= len) throw new Error('วงเล็บอะตอม [ ] ไม่สมบูรณ์');
+    if (i >= len) throw new Error('Incomplete bracket atom [ ]');
     let symbol = '';
     let isAromatic = false;
 
@@ -68,7 +68,7 @@ function parseBracketAtom(str, startIdx) {
             i++;
         }
     } else {
-        throw new Error(`สัญลักษณ์ธาตุไม่ถูกต้องในวงเล็บที่ตำแหน่ง ${i + 1}: "${str[i]}"`);
+        throw new Error(`Invalid element symbol in bracket at position ${i + 1}: "${str[i]}"`);
     }
 
     // 3. Optional chirality (@ or @@ or @TH1 etc.)
@@ -132,7 +132,7 @@ function parseBracketAtom(str, startIdx) {
     }
 
     if (i >= len || str[i] !== ']') {
-        throw new Error(`ไม่พบวงเล็บปิด "]" สำหรับอะตอมที่เริ่มต้นที่ตำแหน่ง ${startIdx + 1}`);
+        throw new Error(`Missing closing bracket "]" for atom starting at position ${startIdx + 1}`);
     }
 
     return {
@@ -391,7 +391,7 @@ function assignHybridization(atoms, bonds, adj) {
 export function parseSMILES(rawSmiles) {
     const smiles = (rawSmiles || '').trim();
     if (!smiles) {
-        throw new Error('กรุณากรอกสายอักขระ SMILES');
+        throw new Error('Please enter a SMILES string');
     }
 
     const atoms = [];
@@ -406,14 +406,14 @@ export function parseSMILES(rawSmiles) {
 
     const addBond = (aIdx, bIdx, bondSym) => {
         if (aIdx === bIdx) {
-            throw new Error('ไม่สามารถสร้างพันธะระหว่างอะตอมเดิมได้');
+            throw new Error('Cannot bond an atom to itself');
         }
         // Prevent duplicate bonds between same pair
         const existing = bonds.find(
             (b) => (b.from === aIdx && b.to === bIdx) || (b.from === bIdx && b.to === aIdx)
         );
         if (existing) {
-            throw new Error(`พบพันธะซ้ำซ้อนระหว่างอะตอม #${aIdx + 1} และ #${bIdx + 1}`);
+            throw new Error(`Duplicate bond between atom #${aIdx + 1} and atom #${bIdx + 1}`);
         }
 
         let order;
@@ -453,7 +453,7 @@ export function parseSMILES(rawSmiles) {
         // Branch start
         if (ch === '(') {
             if (prevAtomIndex === null) {
-                throw new Error(`พบวงเล็บเปิด "(" โดยไม่มีอะตอมก่อนหน้าที่ตำแหน่ง ${i + 1}`);
+                throw new Error(`Unexpected "(" with no preceding atom at position ${i + 1}`);
             }
             stack.push(prevAtomIndex);
             i++;
@@ -463,7 +463,7 @@ export function parseSMILES(rawSmiles) {
         // Branch end
         if (ch === ')') {
             if (stack.length === 0) {
-                throw new Error(`พบวงเล็บปิด ")" เกินที่ตำแหน่ง ${i + 1}`);
+                throw new Error(`Unmatched closing parenthesis ")" at position ${i + 1}`);
             }
             prevAtomIndex = stack.pop();
             pendingBond = null;
@@ -482,7 +482,7 @@ export function parseSMILES(rawSmiles) {
         // Explicit bond symbols
         if (BOND_SYMBOL_TO_ORDER[ch] !== undefined) {
             if (pendingBond !== null) {
-                throw new Error(`พบสัญลักษณ์พันธะซ้อนกัน "${pendingBond}${ch}" ที่ตำแหน่ง ${i + 1}`);
+                throw new Error(`Adjacent bond symbols "${pendingBond}${ch}" at position ${i + 1}`);
             }
             pendingBond = ch;
             i++;
@@ -492,13 +492,13 @@ export function parseSMILES(rawSmiles) {
         // Ring closure: single digit 0-9 or %dd
         if ((ch >= '0' && ch <= '9') || ch === '%') {
             if (prevAtomIndex === null) {
-                throw new Error(`พบหมายเลขปิดวงแหวน "${ch}" โดยไม่มีอะตอมก่อนหน้าที่ตำแหน่ง ${i + 1}`);
+                throw new Error(`Unexpected ring closure "${ch}" with no preceding atom at position ${i + 1}`);
             }
             let ringNum;
             if (ch === '%') {
                 const digits = smiles.slice(i + 1, i + 3);
                 if (!/^\d{2}$/.test(digits)) {
-                    throw new Error(`หมายเลขวงแหวนหลัง "%" ไม่ถูกต้องที่ตำแหน่ง ${i + 1}`);
+                    throw new Error(`Invalid two-digit ring number after "%" at position ${i + 1}`);
                 }
                 ringNum = parseInt(digits, 10);
                 i += 3;
@@ -515,7 +515,7 @@ export function parseSMILES(rawSmiles) {
                 if (pendingBond && opening.bondSymbol && pendingBond !== opening.bondSymbol) {
                     // Allow opposite stereo slashes on ring closure, reject mismatched orders
                     if (BOND_SYMBOL_TO_ORDER[pendingBond] !== BOND_SYMBOL_TO_ORDER[opening.bondSymbol]) {
-                        throw new Error(`ชนิดพันธะปิดวงแหวนหมายเลข ${ringNum} ไม่ตรงกัน`);
+                        throw new Error(`Conflicting bond types for ring closure ${ringNum}`);
                     }
                 }
                 addBond(opening.atomIndex, prevAtomIndex, bondSym);
@@ -604,20 +604,20 @@ export function parseSMILES(rawSmiles) {
             continue;
         }
 
-        throw new Error(`พบอักขระที่ไม่รู้จักใน SMILES: "${ch}" ที่ตำแหน่ง ${i + 1}`);
+        throw new Error(`Unrecognized SMILES character "${ch}" at position ${i + 1}`);
     }
 
     if (stack.length > 0) {
-        throw new Error('วงเล็บสาขา "(" ยังไม่ถูกปิด');
+        throw new Error('Unclosed branch parenthesis "("');
     }
 
     if (ringOpenings.size > 0) {
         const unclosed = Array.from(ringOpenings.keys()).join(', ');
-        throw new Error(`วงแหวนหมายเลข ${unclosed} ยังไม่ถูกปิด`);
+        throw new Error(`Unclosed ring closure(s): ${unclosed}`);
     }
 
     if (atoms.length === 0) {
-        throw new Error('ไม่พบอะตอมในสายอักขระ SMILES');
+        throw new Error('No atoms found in SMILES string');
     }
 
     // Detect rings on heavy atom graph

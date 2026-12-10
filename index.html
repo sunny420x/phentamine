@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="th">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><%= title %></title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/css/style.css">
     <script type="importmap">
     {
@@ -40,17 +40,17 @@
                         class="smiles-input"
                         type="text"
                         spellcheck="false"
-                        placeholder="กรอกชื่อ IUPAC เช่น 2-acetoxybenzoic acid, propan-2-ol, 1-phenylpropan-2-amine"
+                        placeholder="Enter IUPAC name, e.g. 2-acetoxybenzoic acid, propan-2-ol, 1-phenylpropan-2-amine"
                         aria-label="IUPAC chemical name"
                     />
                     <button id="searchSubmitBtn" type="submit" class="btn-primary">
-                        <span>สร้างโมเลกุล</span>
+                        <span>Generate</span>
                     </button>
                 </form>
 
-                <button id="openFastaBtn" class="fasta-open-btn glass-panel" type="button" title="นำเข้าลำดับโปรตีนจากไฟล์หรือข้อความ FASTA">
+                <button id="openFastaBtn" class="fasta-open-btn glass-panel" type="button" title="Import protein sequence from FASTA file or text">
                     <span class="fasta-tag">FASTA</span>
-                    <span>นำเข้าโปรตีน</span>
+                    <span>Import Protein</span>
                 </button>
             </div>
 
@@ -58,11 +58,11 @@
                 <span id="errorText"></span>
             </div>
 
-            <nav class="history-strip" aria-label="ประวัติการค้นหา">
-                <span class="history-label">ประวัติ:</span>
+            <nav class="history-strip" aria-label="Search History">
+                <span class="history-label">History:</span>
                 <div id="historyContainer" class="history-list">
                     <% if (!historyItems || historyItems.length === 0) { %>
-                        <span class="history-empty">ยังไม่มีประวัติการค้นหา — ลองกรอกชื่อ IUPAC ด้านบนแล้วกดสร้างโมเลกุล</span>
+                        <span class="history-empty">No search history yet — enter an IUPAC name above to generate a 3D molecule</span>
                     <% } else { %>
                         <% historyItems.forEach((item, idx) => { %>
                             <% const displayTitle = item.iupacName || item.name || item.smiles; %>
@@ -73,19 +73,19 @@
                                         <span class="pill-sub"><%= item.formula %></span>
                                     <% } %>
                                 </button>
-                                <button type="button" class="history-pill-del" title="ลบออกจากประวัติ" aria-label="ลบ <%= displayTitle %> ออกจากประวัติ">×</button>
+                                <button type="button" class="history-pill-del" title="Remove from history" aria-label="Remove <%= displayTitle %> from history">×</button>
                             </div>
                         <% }); %>
                     <% } %>
                 </div>
-                <button id="clearHistoryBtn" class="history-clear-btn" type="button" title="ล้างประวัติทั้งหมด" style="<%= historyItems && historyItems.length > 0 ? '' : 'display: none;' %>">
-                    ล้างทั้งหมด
+                <button id="clearHistoryBtn" class="history-clear-btn" type="button" title="Clear all history" style="<%= historyItems && historyItems.length > 0 ? '' : 'display: none;' %>">
+                    Clear All
                 </button>
             </nav>
         </header>
 
         <!-- Molecular Information Panel -->
-        <aside class="info-card glass-panel" aria-label="ข้อมูลโมเลกุล">
+        <aside class="info-card glass-panel" aria-label="Molecule Information">
             <div class="info-header">
                 <div class="mol-name-row">
                     <span id="molTitle" class="mol-title">—</span>
@@ -97,25 +97,25 @@
 
             <div class="stats-grid">
                 <div class="stat-box">
-                    <span id="statLabel1" class="stat-label">มวลโมเลกุล</span>
+                    <span id="statLabel1" class="stat-label">Molecular Weight</span>
                     <span id="statWeight" class="stat-value">—</span><span id="statUnit1" class="stat-unit">g/mol</span>
                 </div>
                 <div class="stat-box">
-                    <span id="statLabel2" class="stat-label">จำนวนอะตอม</span>
+                    <span id="statLabel2" class="stat-label">Atoms</span>
                     <span id="statAtoms" class="stat-value">—</span>
                 </div>
                 <div class="stat-box">
-                    <span id="statLabel3" class="stat-label">พันธะเคมี</span>
+                    <span id="statLabel3" class="stat-label">Bonds</span>
                     <span id="statBonds" class="stat-value">—</span>
                 </div>
                 <div class="stat-box">
-                    <span id="statLabel4" class="stat-label">วงแหวน / ประจุ</span>
+                    <span id="statLabel4" class="stat-label">Rings / Charge</span>
                     <span id="statRings" class="stat-value">—</span>
                 </div>
             </div>
 
             <div class="legend-section">
-                <span id="legendTitle" class="legend-title">องค์ประกอบธาตุ (CPK)</span>
+                <span id="legendTitle" class="legend-title">Elements (CPK)</span>
                 <div id="legendList" class="legend-list"></div>
             </div>
         </aside>
@@ -128,8 +128,8 @@
                     <span id="receptorMatchBadge" class="receptor-count-badge">0/10</span>
                 </div>
                 <div class="receptor-actions">
-                    <button id="refreshReceptorsBtn" class="icon-btn" type="button" title="อัปเดตข้อมูลใหม่">↻</button>
-                    <button id="toggleReceptorPanelBtn" class="icon-btn" type="button" title="ย่อ/ขยายแผง">−</button>
+                    <button id="refreshReceptorsBtn" class="icon-btn" type="button" title="Refresh data">↻</button>
+                    <button id="toggleReceptorPanelBtn" class="icon-btn" type="button" title="Collapse / expand panel">−</button>
                 </div>
             </div>
 
@@ -139,8 +139,14 @@
                     <a id="receptorChemblLink" class="receptor-link" href="#" target="_blank" rel="noopener noreferrer" style="display: none;"></a>
                 </div>
 
+                <div id="proteinTabBar" class="protein-tab-bar" style="display: none;">
+                    <button class="protein-tab-btn active" data-tab="docking" type="button">Docking</button>
+                    <button class="protein-tab-btn" data-tab="summary" type="button">AI Summary</button>
+                    <button class="protein-tab-btn" data-tab="sequence" type="button">Sequence</button>
+                </div>
+
                 <div id="proteinRecordBar" class="protein-record-bar" style="display: none;">
-                    <label for="proteinRecordSelect">ลำดับในไฟล์:</label>
+                    <label for="proteinRecordSelect">Sequence:</label>
                     <select id="proteinRecordSelect" class="protein-record-select"></select>
                 </div>
 
@@ -148,51 +154,51 @@
                 <div id="receptorList" class="receptor-list"></div>
 
                 <div id="rightPanelFooter" class="receptor-footer">
-                    <span>Ki / IC50 ต่ำ = จับแรง</span>
-                    <span>pChEMBL สูง = จับแรง</span>
+                    <span>Lower Ki / IC50 = Stronger</span>
+                    <span>Higher pChEMBL = Stronger</span>
                 </div>
             </div>
         </aside>
 
         <!-- Subtle Controls Hint -->
         <div class="controls-hint glass-panel">
-            ลากซ้าย: หมุน · เลื่อนล้อเมาส์: ซูม · ลากขวา: แพน
+            Left Drag: Rotate · Scroll: Zoom · Right Drag: Pan
         </div>
 
         <!-- Bottom Control Dock -->
-        <section class="control-dock glass-panel" aria-label="แผงควบคุมการแสดงผล">
-            <button id="toggleHydrogenBtn" class="dock-btn active" type="button" title="แสดงหรือซ่อนอะตอมไฮโดรเจน">
+        <section class="control-dock glass-panel" aria-label="Display Controls">
+            <button id="toggleHydrogenBtn" class="dock-btn active" type="button" title="Show or hide hydrogen atoms">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <circle cx="12" cy="12" r="9"></circle>
                     <path d="M9 8v8M15 8v8M9 12h6"></path>
                 </svg>
-                <span>ไฮโดรเจน (H)</span>
+                <span>Hydrogens (H)</span>
             </button>
 
-            <div id="proteinColorGroup" class="mode-group" role="group" aria-label="โหมดสีโปรตีน" style="display: none;">
+            <div id="proteinColorGroup" class="mode-group" role="group" aria-label="Protein color scheme" style="display: none;">
                 <button class="color-btn active" data-color="spectrum" type="button">Spectrum</button>
                 <button class="color-btn" data-color="plddt" type="button">pLDDT</button>
                 <button class="color-btn" data-color="secondary" type="button">Secondary</button>
             </div>
 
-            <button id="toggleLabelsBtn" class="dock-btn" type="button" title="แสดงหรือซ่อนป้ายชื่อธาตุบนอะตอม">
+            <button id="toggleLabelsBtn" class="dock-btn" type="button" title="Show or hide atom/residue labels">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M4 7V4h16v3M9 20h6M12 4v16"></path>
                 </svg>
-                <span>ป้ายชื่ออะตอม</span>
+                <span>Labels</span>
             </button>
 
-            <button id="toggleRotateBtn" class="dock-btn" type="button" title="เปิดหรือปิดการหมุนอัตโนมัติ">
+            <button id="toggleRotateBtn" class="dock-btn" type="button" title="Toggle auto-rotation">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"></path>
                     <path d="M21 3v5h-5"></path>
                 </svg>
-                <span>หมุนอัตโนมัติ</span>
+                <span>Auto-Rotate</span>
             </button>
 
             <span class="dock-divider"></span>
 
-            <div class="mode-group" role="group" aria-label="รูปแบบโมเดล 3 มิติ">
+            <div class="mode-group" role="group" aria-label="3D model representation">
                 <button class="mode-btn active" data-mode="ball-and-stick" type="button">Ball &amp; Stick</button>
                 <button class="mode-btn" data-mode="space-filling" type="button">Space-Fill</button>
                 <button class="mode-btn" data-mode="stick" type="button">Stick</button>
@@ -200,12 +206,12 @@
 
             <span class="dock-divider"></span>
 
-            <button id="resetCameraBtn" class="dock-btn" type="button" title="รีเซ็ตมุมกล้อง">
+            <button id="resetCameraBtn" class="dock-btn" type="button" title="Reset camera view">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
                     <path d="M3 3v5h5"></path>
                 </svg>
-                <span>รีเซ็ตกล้อง</span>
+                <span>Reset View</span>
             </button>
         </section>
 
@@ -214,20 +220,20 @@
             <div class="fasta-modal glass-panel" role="dialog" aria-modal="true" aria-labelledby="fastaModalTitle">
                 <div class="modal-header">
                     <div>
-                        <h2 id="fastaModalTitle">นำเข้าโปรตีนจาก FASTA</h2>
-                        <p class="modal-subtitle">ดึงโครงสร้าง 3 มิติจาก AlphaFold DB / RCSB PDB / ESMFold อัตโนมัติ</p>
+                        <h2 id="fastaModalTitle">Import Protein from FASTA</h2>
+                        <p class="modal-subtitle">Automatically fetches 3D structure from AlphaFold DB, RCSB PDB, or ESMFold</p>
                     </div>
-                    <button id="closeFastaModalBtn" class="icon-btn" type="button" aria-label="ปิดหน้าต่าง">×</button>
+                    <button id="closeFastaModalBtn" class="icon-btn" type="button" aria-label="Close dialog">×</button>
                 </div>
 
                 <div id="fastaDropzone" class="fasta-dropzone" tabindex="0">
                     <input id="fastaFileInput" type="file" accept=".fasta,.fa,.faa,.fna,.txt" hidden />
-                    <span class="dropzone-title">คลิกเพื่อเลือกไฟล์ .fasta / .fa / .faa หรือลากไฟล์มาวางที่นี่</span>
-                    <span id="fastaFileName" class="dropzone-sub">รองรับทั้งไฟล์ลำดับเดี่ยวและหลายลำดับ (Multi-FASTA)</span>
+                    <span class="dropzone-title">Click to choose a .fasta / .fa / .faa file or drag &amp; drop here</span>
+                    <span id="fastaFileName" class="dropzone-sub">Supports both single-sequence and Multi-FASTA files</span>
                 </div>
 
                 <div class="fasta-samples-bar">
-                    <span class="fasta-samples-label">ตัวอย่างโปรตีน:</span>
+                    <span class="fasta-samples-label">Sample Proteins:</span>
                     <div id="fastaSamplesList" class="fasta-samples-list"></div>
                 </div>
 
@@ -244,9 +250,9 @@
                 </div>
 
                 <div class="modal-footer">
-                    <button id="cancelFastaBtn" class="modal-cancel-btn" type="button">ยกเลิก</button>
+                    <button id="cancelFastaBtn" class="modal-cancel-btn" type="button">Cancel</button>
                     <button id="submitFastaBtn" class="btn-primary" type="button">
-                        <span>สร้างโครงสร้าง 3 มิติ</span>
+                        <span>Build 3D Structure</span>
                     </button>
                 </div>
             </div>
@@ -258,7 +264,7 @@
                 <div id="tooltipSymbol" class="tooltip-symbol">C</div>
                 <div>
                     <div id="tooltipName" class="tooltip-name">Carbon</div>
-                    <div id="tooltipSub" class="tooltip-sub">คาร์บอน · อะตอม #1</div>
+                    <div id="tooltipSub" class="tooltip-sub">Atom #1</div>
                 </div>
             </div>
             <div id="tooltipMeta" class="tooltip-meta"></div>

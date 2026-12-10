@@ -6,7 +6,12 @@
  */
 
 import crypto from 'node:crypto';
-import { getProteinCache, saveProteinCache } from './db.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DATA_DIR, getProteinCache, saveProteinCache } from './db.js';
+
+export const PDB_CACHE_DIR = path.join(DATA_DIR, 'pdb_cache');
+fs.mkdirSync(PDB_CACHE_DIR, { recursive: true });
 
 const REQUEST_TIMEOUT_MS = 10000;
 const WATER_MASS = 18.01528;
@@ -77,7 +82,7 @@ export function extractUniProtId(header) {
 export function parseFASTA(rawText) {
     const text = (rawText || '').trim();
     if (!text) {
-        throw new Error('กรุณาวางข้อความหรืออัปโหลดไฟล์ FASTA');
+        throw new Error('Please paste FASTA text or upload a FASTA file');
     }
 
     const lines = text.split(/\r?\n/);
@@ -119,20 +124,20 @@ export function parseFASTA(rawText) {
     }
 
     if (records.length === 0) {
-        throw new Error('ไม่พบลำดับกรดอะมิโนในข้อมูล FASTA');
+        throw new Error('No amino acid sequence found in the FASTA input');
     }
 
     // Validate amino-acid characters
     for (const rec of records) {
         if (rec.sequence.length < 3) {
-            throw new Error(`ลำดับ "${rec.name}" สั้นเกินไป (ต้องมีอย่างน้อย 3 กรดอะมิโน)`);
+            throw new Error(`Sequence "${rec.name}" is too short (minimum 3 amino acids)`);
         }
         if (rec.sequence.length > 10000) {
-            throw new Error(`ลำดับ "${rec.name}" ยาวเกินขีดจำกัด 10,000 กรดอะมิโน`);
+            throw new Error(`Sequence "${rec.name}" exceeds the 10,000 amino acid limit`);
         }
         const invalid = rec.sequence.replace(/[ACDEFGHIKLMNPQRSTVWYBXZUO]/g, '');
         if (invalid.length > 0) {
-            throw new Error(`พบอักขระที่ไม่ใช่รหัสกรดอะมิโน: "${invalid[0]}" ในลำดับ "${rec.name}"`);
+            throw new Error(`Invalid amino acid character "${invalid[0]}" in sequence "${rec.name}"`);
         }
     }
 
@@ -362,6 +367,11 @@ export function parsePDBStructure(pdbText, { isAlphaFold = false } = {}) {
         totalResiduesRendered: trimmedChains.reduce((s, c) => s + c.residues.length, 0),
         hasPlddt: isAlphaFold,
         meanPlddt,
+        centerOffset: {
+            x: Number(cx.toFixed(3)),
+            y: Number(cy.toFixed(3)),
+            z: Number(cz.toFixed(3)),
+        },
     };
 }
 
@@ -479,6 +489,7 @@ async function fetchAlphaFoldByUniProt(uniprotId) {
         proteinName: entry.uniprotDescription || null,
         externalUrl: `https://alphafold.ebi.ac.uk/entry/${entry.uniprotAccession || uniprotId}`,
         structure,
+        rawPdb: pdbText,
     };
 }
 
@@ -533,6 +544,7 @@ async function fetchRCSBBySequence(sequence) {
         identityScore: topHit.score ? Number((topHit.score * 100).toFixed(1)) : null,
         externalUrl: `https://www.rcsb.org/structure/${pdbId}`,
         structure,
+        rawPdb: pdbText,
     };
 }
 
@@ -561,6 +573,7 @@ async function fetchESMFold(sequence) {
         proteinName: null,
         externalUrl: 'https://esmatlas.com/',
         structure,
+        rawPdb: pdbText,
     };
 }
 
@@ -582,10 +595,11 @@ export async function resolveProteinFromFASTA(rawFasta, { recordIndex = 0, force
         length: r.sequence.length,
     }));
 
-    // 1. Check SQLite cache
+    // 1. Check SQLite cache (ensure PDB file & centerOffset also exist for docking)
     if (!forceRefresh) {
         const cached = getProteinCache(seqHash);
-        if (cached) {
+        const pdbExists = fs.existsSync(path.join(PDB_CACHE_DIR, `${seqHash}.pdb`));
+        if (cached && pdbExists && cached.structure?.centerOffset) {
             return {
                 ...cached,
                 header: rec.header,
@@ -615,6 +629,14 @@ export async function resolveProteinFromFASTA(rawFasta, { recordIndex = 0, force
     }
 
     if (fetched) {
+        if (fetched.rawPdb) {
+            try {
+                fs.writeFileSync(path.join(PDB_CACHE_DIR, `${seqHash}.pdb`), fetched.rawPdb, 'utf8');
+            } catch {
+                // Non-fatal if PDB cache write fails
+            }
+        }
+
         const payload = {
             kind: 'protein',
             seqHash,
@@ -666,8 +688,8 @@ export async function resolveProteinFromFASTA(rawFasta, { recordIndex = 0, force
         structure: fallbackStructure,
         isSchematicFallback: true,
         notice: onlineError
-            ? 'ไม่สามารถเชื่อมต่อ AlphaFold / RCSB PDB ได้ จึงแสดงโครงสร้าง 3 มิติแบบจำลองเบื้องต้น'
-            : 'ไม่พบโครงสร้าง 3 มิติจาก AlphaFold DB / RCSB PDB (หรือระบบออฟไลน์) จึงแสดงโครงสร้างจำลองเบื้องต้นจากค่า Hydropathy',
+            ? 'Unable to reach AlphaFold / RCSB PDB. Showing a preliminary schematic 3D backbone.'
+            : 'No 3D structure found in AlphaFold DB / RCSB PDB (or offline). Showing a hydropathy-based schematic 3D backbone.',
         cached: false,
         records: recordList,
         selectedIndex: safeIdx,
@@ -684,7 +706,7 @@ export const SAMPLE_PROTEIN_FASTAS = [
 MDPLNLSWYDDDLERQNWSRPFNGSDGKADRPHYNYYATLLTLLIAVIVFGNVLVCMAVS
 REKALQTTTNYLIVSLAVADLLVATLVMPWVVYLEVVGEWKFSRIHCDIFVTLDVMMCTA
 SILNLCAISIDRYTAVAMPMLYNTRYSSKRRVTVMISIVWVLSFTISCPLLFGLNNADQN
-ECIIANPAFVVYSSIVSFYVPFIVTLLVYIKIYIVLRRRRRKRVNTKRSSRAFRAHLRAPL
+ECIIANPAFVVYSSIVSFYVPFIVTLLVYIKIYIVLRRRRKRVNTKRSSRAFRAHLRAPL
 KGNCTHPEDMKLCTVIMKSNGSFPVNRRRVEAARRAQELEMEMLSSTSPPERTRYSPIPP
 SHHQLTLPDPSHHGLHSTPDSPAKPEKNGHAKDHPKIAKIFEIQTMPNGKTRTSLKTMSR
 RKLSQQKEKKATQMLAIVLGVFIICWLPFFITHILNIHCDCNIPPVLYSAFTWLGYVNSA

@@ -19,6 +19,12 @@ import {
 import { resolveIUPACToSMILES } from './iupacResolver.js';
 import { getReceptorAffinityProfile } from './receptorService.js';
 import { resolveProteinFromFASTA, SAMPLE_PROTEIN_FASTAS } from './proteinService.js';
+import { checkDockingTools, runMolecularDocking } from './dockingService.js';
+import {
+    fetchAvailableGeminiModels,
+    buildDockingSummaryPrompt,
+    generateDockingAISummary,
+} from './geminiService.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -31,8 +37,8 @@ export function createApp() {
     app.set('view engine', 'html');
     app.set('views', __dirname);
 
-    // JSON body parser for API endpoints (supports multi-record FASTA uploads up to 512kb)
-    app.use(express.json({ limit: '512kb' }));
+    // JSON body parser for API endpoints (supports multi-record FASTA and docking payloads)
+    app.use(express.json({ limit: '2mb' }));
 
     // Serve only public frontend asset directories (keep server.js, db.js, data/ private)
     app.use('/css', express.static(path.join(__dirname, 'css')));
@@ -54,14 +60,14 @@ export function createApp() {
     app.get('/api/resolve', async (req, res) => {
         const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
         if (!query || query.length > 500) {
-            return res.status(400).json({ error: 'กรุณากรอกชื่อ IUPAC (1-500 ตัวอักษร)' });
+            return res.status(400).json({ error: 'Please enter an IUPAC name (1–500 characters)' });
         }
 
         const resolved = await resolveIUPACToSMILES(query);
         res.set('Cache-Control', 'no-store');
         if (!resolved) {
             return res.status(404).json({
-                error: `ไม่พบโครงสร้างสำหรับชื่อ IUPAC "${query}" กรุณาตรวจสอบตัวสะกดอีกครั้ง`,
+                error: `No structure found for IUPAC name "${query}". Please check the spelling.`,
             });
         }
         return res.json(resolved);
@@ -70,14 +76,14 @@ export function createApp() {
     app.post('/api/resolve', async (req, res) => {
         const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
         if (!query || query.length > 500) {
-            return res.status(400).json({ error: 'กรุณากรอกชื่อ IUPAC (1-500 ตัวอักษร)' });
+            return res.status(400).json({ error: 'Please enter an IUPAC name (1–500 characters)' });
         }
 
         const resolved = await resolveIUPACToSMILES(query);
         res.set('Cache-Control', 'no-store');
         if (!resolved) {
             return res.status(404).json({
-                error: `ไม่พบโครงสร้างสำหรับชื่อ IUPAC "${query}" กรุณาตรวจสอบตัวสะกดอีกครั้ง`,
+                error: `No structure found for IUPAC name "${query}". Please check the spelling.`,
             });
         }
         return res.json(resolved);
@@ -106,7 +112,7 @@ export function createApp() {
     app.post('/api/fasta', async (req, res) => {
         const fasta = typeof req.body?.fasta === 'string' ? req.body.fasta : '';
         if (!fasta.trim()) {
-            return res.status(400).json({ error: 'กรุณาวางข้อความหรืออัปโหลดไฟล์ FASTA' });
+            return res.status(400).json({ error: 'Please paste FASTA text or upload a FASTA file' });
         }
 
         const recordIndex = Number.parseInt(req.body?.recordIndex ?? '0', 10) || 0;
@@ -118,7 +124,88 @@ export function createApp() {
             return res.json(result);
         } catch (err) {
             return res.status(400).json({
-                error: err?.message || 'ไม่สามารถอ่านข้อมูล FASTA นี้ได้',
+                error: err?.message || 'Unable to parse this FASTA input',
+            });
+        }
+    });
+
+    // --- Hybrid Molecular Docking API (AutoDock Vina or Built-in Preliminary Engine) ---
+
+    app.get('/api/dock/status', async (req, res) => {
+        const status = await checkDockingTools();
+        res.json(status);
+    });
+
+    app.post('/api/dock', async (req, res) => {
+        try {
+            let smiles = typeof req.body?.smiles === 'string' ? req.body.smiles.trim() : '';
+            let ligandName = typeof req.body?.ligandName === 'string' ? req.body.ligandName.trim() : null;
+            let resolvedMeta = null;
+
+            if (!smiles && typeof req.body?.iupacQuery === 'string' && req.body.iupacQuery.trim()) {
+                const q = req.body.iupacQuery.trim();
+                const resolved = await resolveIUPACToSMILES(q);
+                if (!resolved) {
+                    return res.status(404).json({
+                        error: `No structure found for IUPAC name "${q}". Please check the spelling.`,
+                    });
+                }
+                smiles = resolved.smiles;
+                ligandName = resolved.iupacName || q;
+                resolvedMeta = resolved;
+            }
+
+            if (!smiles) {
+                return res.status(400).json({ error: 'Please select a ligand from history or enter an IUPAC name to dock' });
+            }
+
+            const result = await runMolecularDocking({
+                smiles,
+                ligandName,
+                seqHash: typeof req.body?.seqHash === 'string' ? req.body.seqHash.trim() : null,
+                centerOffset: req.body?.centerOffset || { x: 0, y: 0, z: 0 },
+                isAlphaFold: Boolean(req.body?.isAlphaFold),
+                fallbackStructure: req.body?.fallbackStructure || null,
+            });
+
+            res.set('Cache-Control', 'no-store');
+            return res.json({ ...result, resolvedMeta });
+        } catch (err) {
+            return res.status(400).json({
+                error: err?.message || 'Unable to run molecular docking',
+            });
+        }
+    });
+
+    // --- Gemini AI Pocket Interaction Summary API ---
+
+    app.get('/api/ai/models', async (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        res.json(await fetchAvailableGeminiModels());
+    });
+
+    app.post('/api/dock/summary', async (req, res) => {
+        const { model, protein, ligand, docking, pose, previewOnly } = req.body || {};
+        if (!pose || !ligand) {
+            return res.status(400).json({
+                error: 'Please run Molecular Docking first to summarize pocket interactions.',
+            });
+        }
+
+        if (previewOnly) {
+            const prompt = buildDockingSummaryPrompt({ protein, ligand, docking, pose });
+            res.set('Cache-Control', 'no-store');
+            return res.json({ prompt });
+        }
+
+        try {
+            const result = await generateDockingAISummary({ model, protein, ligand, docking, pose });
+            res.set('Cache-Control', 'no-store');
+            return res.json(result);
+        } catch (err) {
+            const status = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
+            return res.status(status).json({
+                error: err?.message || 'Failed to generate AI summary from Gemini API',
             });
         }
     });

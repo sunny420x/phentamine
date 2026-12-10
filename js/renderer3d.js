@@ -34,10 +34,13 @@ export class MoleculeRenderer3D {
         this.atomMeshes = [];
         this.bondEntries = [];
         this.labelEntries = [];
+        this.dockingLabelEntries = [];
         this.proteinPickMeshes = [];
         this.proteinHoverMarker = null;
+        this.activeDockedPose = null;
         this.disposableGeometries = [];
         this.disposableMaterials = [];
+        this.dockingDisposables = [];
         this.materialCache = new Map();
         this.hoveredAtomIndex = -1;
         this._activeHighlightMat = null;
@@ -113,9 +116,13 @@ export class MoleculeRenderer3D {
             this.cameraTransition = null;
         });
 
-        // Root group for molecule meshes
+        // Root group for molecule/protein meshes
         this.moleculeGroup = new THREE.Group();
         this.scene.add(this.moleculeGroup);
+
+        // Separate overlay group for docked ligand + interaction lines (avoids rebuilding protein ribbon)
+        this.dockingGroup = new THREE.Group();
+        this.scene.add(this.dockingGroup);
 
         // Reusable shared geometries
         this.sphereGeo = new THREE.SphereGeometry(1, 36, 28);
@@ -291,6 +298,7 @@ export class MoleculeRenderer3D {
      * Loads a new small molecule and renders it in 3D.
      */
     setMolecule(molecule, resetView = true) {
+        this.clearDockedPose();
         this.renderKind = 'molecule';
         this.molecule = molecule;
         this.proteinData = null;
@@ -306,6 +314,7 @@ export class MoleculeRenderer3D {
      * Loads a parsed protein structure (from AlphaFold DB / RCSB PDB / ESMFold / Schematic) and renders it in 3D.
      */
     setProtein(proteinData, resetView = true) {
+        this.clearDockedPose();
         this.renderKind = 'protein';
         this.proteinData = proteinData;
         this.molecule = null;
@@ -374,6 +383,216 @@ export class MoleculeRenderer3D {
         this.proteinHoverMarker = null;
         if (this.labelsContainer) {
             this.labelsContainer.innerHTML = '';
+        }
+        // Re-append docking labels if a docked pose is active (e.g. when changing protein color/mode)
+        if (this.labelsContainer && this.dockingLabelEntries.length > 0) {
+            for (const dl of this.dockingLabelEntries) {
+                this.labelsContainer.appendChild(dl.el);
+            }
+        }
+    }
+
+    // --- 3D Molecular Docking Complex Visualization ---
+
+    clearDockedPose() {
+        while (this.dockingGroup.children.length > 0) {
+            this.dockingGroup.remove(this.dockingGroup.children[0]);
+        }
+        for (const res of this.dockingDisposables) {
+            res.dispose?.();
+        }
+        this.dockingDisposables = [];
+        for (const dl of this.dockingLabelEntries) {
+            dl.el.remove();
+        }
+        this.dockingLabelEntries = [];
+        this.activeDockedPose = null;
+    }
+
+    /**
+     * Renders a docked ligand pose inside the active protein's binding pocket,
+     * along with 3D dashed interaction lines (H-bond, salt bridge, hydrophobic)
+     * and pocket residue anchor markers + labels.
+     */
+    setDockedPose(pose, { focusPocket = true } = {}) {
+        this.clearDockedPose();
+        if (!pose || !pose.ligand) return;
+
+        this.activeDockedPose = pose;
+        const { atoms, bonds } = pose.ligand;
+
+        // 1. Render Docked Ligand Atoms (Ball-and-Stick, slightly emphasized for visibility inside ribbon)
+        for (const atom of atoms) {
+            if (!this.showHydrogens && atom.element === 'H') continue;
+            const mat = this._getAtomMaterial(atom.element);
+            const r = atom.element === 'H' ? 0.24 : Math.max(0.38, Math.min(0.56, getElementData(atom.element).covRadius * 0.56));
+            const mesh = new THREE.Mesh(this.sphereGeo, mat);
+            mesh.position.set(atom.position.x, atom.position.y, atom.position.z);
+            mesh.scale.setScalar(r);
+            this.dockingGroup.add(mesh);
+        }
+
+        // 2. Render Docked Ligand Bonds (split-color single/double/triple/aromatic)
+        const baseR = 0.13;
+        for (const bond of bonds) {
+            const atomA = atoms[bond.from];
+            const atomB = atoms[bond.to];
+            if (!atomA || !atomB) continue;
+            if (!this.showHydrogens && (atomA.element === 'H' || atomB.element === 'H')) continue;
+
+            const pA = new THREE.Vector3(atomA.position.x, atomA.position.y, atomA.position.z);
+            const pB = new THREE.Vector3(atomB.position.x, atomB.position.y, atomB.position.z);
+            const matA = this._getBondMaterial(atomA.element);
+            const matB = this._getBondMaterial(atomB.element);
+
+            const bondDir = new THREE.Vector3().subVectors(pB, pA).normalize();
+            const perpRef = Math.abs(bondDir.x) < 0.85 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+            const offsetDir = new THREE.Vector3().crossVectors(bondDir, perpRef).normalize();
+
+            if (bond.order === 2 || bond.order === 1.5) {
+                const sep = 0.095;
+                this._addSplitBondCylinder(
+                    this.dockingGroup,
+                    pA.clone().addScaledVector(offsetDir, sep),
+                    pB.clone().addScaledVector(offsetDir, sep),
+                    baseR * 0.72,
+                    matA,
+                    matB
+                );
+                this._addSplitBondCylinder(
+                    this.dockingGroup,
+                    pA.clone().addScaledVector(offsetDir, -sep),
+                    pB.clone().addScaledVector(offsetDir, -sep),
+                    baseR * 0.72,
+                    matA,
+                    matB
+                );
+            } else if (bond.order >= 3) {
+                const sep = 0.12;
+                this._addSplitBondCylinder(this.dockingGroup, pA, pB, baseR * 0.58, matA, matB);
+                this._addSplitBondCylinder(
+                    this.dockingGroup,
+                    pA.clone().addScaledVector(offsetDir, sep),
+                    pB.clone().addScaledVector(offsetDir, sep),
+                    baseR * 0.58,
+                    matA,
+                    matB
+                );
+                this._addSplitBondCylinder(
+                    this.dockingGroup,
+                    pA.clone().addScaledVector(offsetDir, -sep),
+                    pB.clone().addScaledVector(offsetDir, -sep),
+                    baseR * 0.58,
+                    matA,
+                    matB
+                );
+            } else {
+                const r = (atomA.element === 'H' || atomB.element === 'H') ? baseR * 0.75 : baseR;
+                this._addSplitBondCylinder(this.dockingGroup, pA, pB, r, matA, matB);
+            }
+        }
+
+        // 3. Render 3D Dashed Interaction Lines & Pocket Residue Anchors
+        const interactionColors = {
+            hbond: 0x38bdf8,
+            'salt-bridge': 0xf472b6,
+            hydrophobic: 0xf59e0b,
+        };
+
+        const labeledResidues = new Set();
+        for (const inter of pose.interactions || []) {
+            const colorHex = interactionColors[inter.type] || 0x94a3b8;
+            const pFrom = new THREE.Vector3(inter.from.x, inter.from.y, inter.from.z);
+            const pTo = new THREE.Vector3(inter.to.x, inter.to.y, inter.to.z);
+
+            const lineGeo = new THREE.BufferGeometry().setFromPoints([pFrom, pTo]);
+            const lineMat = new THREE.LineDashedMaterial({
+                color: colorHex,
+                dashSize: 0.35,
+                gapSize: 0.22,
+                transparent: true,
+                opacity: 0.92,
+            });
+            const line = new THREE.Line(lineGeo, lineMat);
+            line.computeLineDistances();
+            this.dockingGroup.add(line);
+            this.dockingDisposables.push(lineGeo, lineMat);
+
+            // Subtle glowing anchor sphere on the contacting protein atom
+            const anchorMat = new THREE.MeshBasicMaterial({
+                color: colorHex,
+                transparent: true,
+                opacity: 0.75,
+            });
+            const anchor = new THREE.Mesh(this.sphereGeo, anchorMat);
+            anchor.position.copy(pTo);
+            anchor.scale.setScalar(0.28);
+            this.dockingGroup.add(anchor);
+            this.dockingDisposables.push(anchorMat);
+
+            // Pocket residue floating label
+            if (this.labelsContainer && !labeledResidues.has(inter.residueLabel)) {
+                labeledResidues.add(inter.residueLabel);
+                const el = document.createElement('div');
+                el.className = `atom-label pocket-label pocket-${inter.type}`;
+                el.style.display = 'flex';
+                el.textContent = `${inter.residueLabel} (${inter.distance}Å)`;
+                this.labelsContainer.appendChild(el);
+                this.dockingLabelEntries.push({
+                    el,
+                    worldPos: pTo.clone(),
+                    radius: 0.5,
+                });
+            }
+        }
+
+        if (focusPocket) {
+            this.focusDockedPocket(true);
+        }
+    }
+
+    focusDockedPocket(animate = true) {
+        if (!this.activeDockedPose?.ligand?.atoms?.length) return;
+
+        const box = new THREE.Box3();
+        for (const a of this.activeDockedPose.ligand.atoms) {
+            box.expandByPoint(new THREE.Vector3(a.position.x, a.position.y, a.position.z));
+        }
+        for (const inter of this.activeDockedPose.interactions || []) {
+            box.expandByPoint(new THREE.Vector3(inter.to.x, inter.to.y, inter.to.z));
+        }
+
+        const center = new THREE.Vector3();
+        box.getCenter(center);
+        const sphere = new THREE.Sphere();
+        box.getBoundingSphere(sphere);
+
+        const radius = Math.max(sphere.radius + 2.8, 6.5);
+        const fovRad = (this.camera.fov * Math.PI) / 180;
+        const aspect = this.camera.aspect || 1;
+        const vDist = radius / Math.sin(fovRad / 2);
+        const hFov = 2 * Math.atan(Math.tan(fovRad / 2) * aspect);
+        const hDist = radius / Math.sin(hFov / 2);
+        const dist = Math.max(vDist, hDist) * 1.15;
+
+        const targetPos = new THREE.Vector3(
+            center.x + dist * 0.25,
+            center.y + dist * 0.20,
+            center.z + dist * 0.95
+        );
+
+        if (animate) {
+            this.cameraTransition = {
+                startPos: this.camera.position.clone(),
+                endPos: targetPos,
+                startTarget: this.controls.target.clone(),
+                endTarget: center,
+                progress: 0,
+            };
+        } else {
+            this.camera.position.copy(targetPos);
+            this.controls.target.copy(center);
+            this.controls.update();
         }
     }
 
@@ -895,29 +1114,48 @@ export class MoleculeRenderer3D {
     }
 
     _updateLabels() {
-        if (!this.showLabels || this.labelEntries.length === 0) return;
-
         const width = this.canvas.clientWidth;
         const height = this.canvas.clientHeight;
         const temp = new THREE.Vector3();
 
-        for (const lbl of this.labelEntries) {
-            if (!this.showHydrogens && lbl.isHydrogen) continue;
-            temp.copy(lbl.worldPos);
-            // Offset slightly toward camera so label floats cleanly in front of atom
-            const toCam = new THREE.Vector3().subVectors(this.camera.position, temp).normalize();
-            temp.addScaledVector(toCam, lbl.radius * 0.85);
-            temp.project(this.camera);
+        if (this.showLabels && this.labelEntries.length > 0) {
+            for (const lbl of this.labelEntries) {
+                if (!this.showHydrogens && lbl.isHydrogen) continue;
+                temp.copy(lbl.worldPos);
+                const toCam = new THREE.Vector3().subVectors(this.camera.position, temp).normalize();
+                temp.addScaledVector(toCam, lbl.radius * 0.85);
+                temp.project(this.camera);
 
-            if (temp.z > 1) {
-                lbl.el.style.opacity = '0';
-                continue;
+                if (temp.z > 1) {
+                    lbl.el.style.opacity = '0';
+                    continue;
+                }
+
+                const x = (temp.x * 0.5 + 0.5) * width;
+                const y = (-temp.y * 0.5 + 0.5) * height;
+                lbl.el.style.opacity = '1';
+                lbl.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
             }
+        }
 
-            const x = (temp.x * 0.5 + 0.5) * width;
-            const y = (-temp.y * 0.5 + 0.5) * height;
-            lbl.el.style.opacity = '1';
-            lbl.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+        // Always project active docking pocket residue labels
+        if (this.dockingLabelEntries.length > 0) {
+            for (const dl of this.dockingLabelEntries) {
+                temp.copy(dl.worldPos);
+                const toCam = new THREE.Vector3().subVectors(this.camera.position, temp).normalize();
+                temp.addScaledVector(toCam, dl.radius);
+                temp.project(this.camera);
+
+                if (temp.z > 1) {
+                    dl.el.style.opacity = '0';
+                    continue;
+                }
+
+                const x = (temp.x * 0.5 + 0.5) * width;
+                const y = (-temp.y * 0.5 + 0.5) * height;
+                dl.el.style.opacity = '1';
+                dl.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+            }
         }
     }
 

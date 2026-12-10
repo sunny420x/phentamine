@@ -65,6 +65,8 @@ const refreshReceptorsBtn = document.getElementById('refreshReceptorsBtn');
 const toggleReceptorPanelBtn = document.getElementById('toggleReceptorPanelBtn');
 const receptorSourceText = document.getElementById('receptorSourceText');
 const receptorChemblLink = document.getElementById('receptorChemblLink');
+const proteinTabBar = document.getElementById('proteinTabBar');
+const proteinTabButtons = document.querySelectorAll('.protein-tab-btn');
 const proteinRecordBar = document.getElementById('proteinRecordBar');
 const proteinRecordSelect = document.getElementById('proteinRecordSelect');
 const receptorStatus = document.getElementById('receptorStatus');
@@ -89,7 +91,7 @@ const DEFAULT_STARTER = {
     smiles: 'Cn1cnc2c1c(=O)n(C)c(=O)n2C',
     iupacName: '1,3,7-trimethylpurine-2,6-dione',
     name: 'Caffeine',
-    source: 'ตัวอย่างเริ่มต้น',
+    source: 'Starter Sample',
 };
 
 // State
@@ -100,6 +102,24 @@ let autoRotate = false;
 let activeSmiles = null;
 let activeFastaText = null;
 let activeFastaIndex = 0;
+let activeProteinData = null;
+let activeProteinTab = 'docking'; // 'docking' | 'summary' | 'sequence'
+let activeDockResult = null;
+let activeDockPoseIdx = 0;
+let isDocking = false;
+let geminiModels = [
+    { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+    { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+    { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite' },
+    { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
+];
+let selectedGeminiModel = 'gemini-2.5-flash';
+let geminiKeyConfigured = false;
+let isSummarizingAI = false;
+let activeAiError = null;
+let aiPromptPreviewVisible = false;
+let aiPromptPreviewText = '';
+const aiSummaryCache = new Map();
 let historyItems = [];
 let historyApiAvailable = true;
 let isResolving = false;
@@ -121,7 +141,7 @@ function clearError() {
 function setLoadingState(loading) {
     isResolving = loading;
     searchSubmitBtn.disabled = loading;
-    searchSubmitBtn.innerHTML = loading ? '<span>กำลังแปลง...</span>' : '<span>สร้างโมเลกุล</span>';
+    searchSubmitBtn.innerHTML = loading ? '<span>Resolving...</span>' : '<span>Generate</span>';
 }
 
 function handleAtomHover(atom, clientX, clientY) {
@@ -137,16 +157,16 @@ function handleAtomHover(atom, clientX, clientY) {
     tooltipSymbol.style.color = atom.element === 'H' ? '#0f172a' : '#ffffff';
 
     tooltipName.textContent = `${el.name} (${el.symbol})`;
-    tooltipSub.textContent = `${el.nameTh} · อะตอม #${atom.id + 1}`;
+    tooltipSub.textContent = `Atomic #${el.number} · Atom #${atom.id + 1}`;
 
-    const hybMap = { sp: 'sp (เส้นตรง)', sp2: 'sp² (แบนราบ)', sp3: 'sp³ (ทรงสี่หน้า)', s: '1s (ไฮโดรเจน)' };
+    const hybMap = { sp: 'sp (Linear)', sp2: 'sp² (Trigonal Planar)', sp3: 'sp³ (Tetrahedral)', s: '1s (Hydrogen)' };
     const hybLabel = hybMap[atom.hybridization] || atom.hybridization;
     const p = atom.position;
 
     tooltipMeta.innerHTML = `
-        <div>ไฮบริไดเซชัน: ${hybLabel}</div>
-        <div>มวลอะตอม: ${el.mass.toFixed(3)} u${atom.charge ? ` · ประจุ: ${atom.charge > 0 ? '+' : ''}${atom.charge}` : ''}</div>
-        <div>พิกัด: (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}) Å</div>
+        <div>Hybridization: ${hybLabel}</div>
+        <div>Atomic Mass: ${el.mass.toFixed(3)} u${atom.charge ? ` · Charge: ${atom.charge > 0 ? '+' : ''}${atom.charge}` : ''}</div>
+        <div>Coords: (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}) Å</div>
     `;
 
     const offset = 16;
@@ -200,8 +220,8 @@ function handleResidueHover(res, clientX, clientY) {
 
     tooltipMeta.innerHTML = `
         ${plddtLine}
-        <div>กลุ่มกรดอะมิโน: ${group}</div>
-        <div>พิกัด Cα: (${res.x.toFixed(1)}, ${res.y.toFixed(1)}, ${res.z.toFixed(1)}) Å</div>
+        <div>Residue Group: ${group}</div>
+        <div>Cα Coords: (${res.x.toFixed(1)}, ${res.y.toFixed(1)}, ${res.z.toFixed(1)}) Å</div>
     `;
 
     const offset = 16;
@@ -222,6 +242,7 @@ function setDockModeUI(kind) {
     const isProtein = kind === 'protein';
     toggleHydrogenBtn.style.display = isProtein ? 'none' : 'inline-flex';
     proteinColorGroup.style.display = isProtein ? 'inline-flex' : 'none';
+    proteinTabBar.style.display = isProtein ? 'grid' : 'none';
     proteinRecordBar.style.display = 'none';
 
     const modeLabels = isProtein
@@ -236,17 +257,17 @@ function setDockModeUI(kind) {
 
 function updateInfoPanel(molecule, info, { iupacName = null, name = null, source = null } = {}) {
     setDockModeUI('molecule');
-    statLabel1.textContent = 'มวลโมเลกุล';
+    statLabel1.textContent = 'Molecular Weight';
     statUnit1.textContent = 'g/mol';
-    statLabel2.textContent = 'จำนวนอะตอม';
-    statLabel3.textContent = 'พันธะเคมี';
-    statLabel4.textContent = 'วงแหวน / ประจุ';
-    legendTitle.textContent = 'องค์ประกอบธาตุ (CPK)';
+    statLabel2.textContent = 'Atoms';
+    statLabel3.textContent = 'Bonds';
+    statLabel4.textContent = 'Rings / Charge';
+    legendTitle.textContent = 'Elements (CPK)';
 
     rightPanelTitle.textContent = 'Receptor Affinity';
-    rightPanelFooter.innerHTML = '<span>Ki / IC50 ต่ำ = จับแรง</span><span>pChEMBL สูง = จับแรง</span>';
+    rightPanelFooter.innerHTML = '<span>Lower Ki / IC50 = Stronger</span><span>Higher pChEMBL = Stronger</span>';
     const knownMeta = SAMPLE_MOLECULES.find((s) => s.smiles === molecule.smiles) || null;
-    const displayTitle = iupacName || name || (knownMeta ? `${knownMeta.name} (${knownMeta.nameTh})` : 'โมเลกุล 3 มิติ');
+    const displayTitle = iupacName || name || (knownMeta ? knownMeta.name : '3D Molecule');
 
     molTitle.textContent = displayTitle;
     const badgeText = source || (knownMeta ? knownMeta.category : null);
@@ -270,7 +291,7 @@ function updateInfoPanel(molecule, info, { iupacName = null, name = null, source
     for (const item of info.elementsLegend) {
         const chip = document.createElement('div');
         chip.className = 'legend-chip';
-        chip.title = `${item.name} (${item.nameTh})`;
+        chip.title = `${item.name} (${item.symbol})`;
         chip.innerHTML = `
             <span class="legend-dot" style="background:${item.color}"></span>
             <span class="legend-symbol">${item.symbol}</span>
@@ -290,7 +311,7 @@ async function resolveIUPAC(query) {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-        throw new Error(data.error || `ไม่สามารถแปลงชื่อ IUPAC "${query}" ได้`);
+        throw new Error(data.error || `Unable to resolve IUPAC name "${query}"`);
     }
     return data; // { query, iupacName, smiles, source }
 }
@@ -350,7 +371,7 @@ async function deleteHistoryById(id) {
         historyItems = historyItems.filter((it) => it.id !== id);
         renderHistoryPills();
     } catch {
-        showError('ไม่สามารถลบรายการประวัติได้');
+        showError('Unable to delete history entry');
     }
 }
 
@@ -361,14 +382,14 @@ async function clearAllHistory() {
         historyItems = [];
         renderHistoryPills();
     } catch {
-        showError('ไม่สามารถล้างประวัติการค้นหาได้');
+        showError('Unable to clear search history');
     }
 }
 
 // --- Receptor Affinity Panel Helpers ---
 
 function formatAffinityValue(nm, relation = '=', type = 'Ki') {
-    if (nm === null || nm === undefined || !Number.isFinite(nm)) return 'ไม่มีข้อมูล';
+    if (nm === null || nm === undefined || !Number.isFinite(nm)) return 'No Data';
     const relPrefix = relation === '>' || relation === '>=' ? '> ' : '';
     if (nm >= 1000) {
         const uM = nm / 1000;
@@ -407,7 +428,7 @@ function setReceptorStatus(message, { isError = false, showRetry = false } = {})
         const retryBtn = document.createElement('button');
         retryBtn.type = 'button';
         retryBtn.className = 'receptor-retry-btn';
-        retryBtn.textContent = 'ลองใหม่';
+        retryBtn.textContent = 'Retry';
         retryBtn.addEventListener('click', () => {
             if (activeSmiles) loadReceptorAffinity(activeSmiles, { forceRefresh: true });
         });
@@ -442,7 +463,7 @@ function renderReceptorRows(receptors = []) {
         badge.className = `receptor-value-badge tier-${r.potency?.tier || 'none'}`;
         badge.textContent = r.hasData
             ? formatAffinityValue(r.medianNm, r.relation, r.primaryType)
-            : 'ไม่มีข้อมูล';
+            : 'No Data';
 
         top.appendChild(nameWrap);
         top.appendChild(badge);
@@ -462,8 +483,8 @@ function renderReceptorRows(receptors = []) {
             meta.className = 'receptor-row-meta';
             const leftMeta = document.createElement('span');
             leftMeta.textContent = r.pChEMBL != null
-                ? `pChEMBL ${r.pChEMBL.toFixed(2)} · ${r.potency.labelTh}`
-                : r.potency.labelTh;
+                ? `pChEMBL ${r.pChEMBL.toFixed(2)} · ${r.potency.label}`
+                : r.potency.label;
             const rightMeta = document.createElement('span');
             rightMeta.textContent = `n=${r.measurementCount}`;
             meta.appendChild(leftMeta);
@@ -505,8 +526,8 @@ async function loadReceptorAffinity(smiles, { forceRefresh = false } = {}) {
     refreshReceptorsBtn.disabled = true;
     receptorMatchBadge.textContent = '...';
     receptorChemblLink.style.display = 'none';
-    receptorSourceText.textContent = 'กำลังค้นหา PubChem / ChEMBL...';
-    setReceptorStatus('กำลังดึงข้อมูล Receptor Affinity จาก ChEMBL (Homo sapiens)...');
+    receptorSourceText.textContent = 'Querying PubChem / ChEMBL...';
+    setReceptorStatus('Fetching human receptor affinity from ChEMBL (Homo sapiens)...');
 
     try {
         const qs = new URLSearchParams({ smiles });
@@ -540,19 +561,19 @@ async function loadReceptorAffinity(smiles, { forceRefresh = false } = {}) {
         renderReceptorRows(data.receptors || []);
 
         if (data.status === 'offline') {
-            setReceptorStatus(data.error || 'ไม่สามารถเชื่อมต่อ ChEMBL ได้', { isError: true, showRetry: true });
+            setReceptorStatus(data.error || 'Unable to connect to ChEMBL', { isError: true, showRetry: true });
         } else if (data.status === 'not_found') {
-            setReceptorStatus('ไม่พบโมเลกุลนี้ในฐานข้อมูล ChEMBL (อาจเป็นสารใหม่หรือยังไม่มีข้อมูลเชิงทดลอง)');
+            setReceptorStatus('Compound not found in ChEMBL (may be novel or untested experimentally)');
         } else if (data.status === 'no_receptor_data') {
-            setReceptorStatus('พบโมเลกุลใน ChEMBL แต่ยังไม่มีรายงานค่า Affinity บนทั้ง 10 กลุ่ม Receptor นี้');
+            setReceptorStatus('Found in ChEMBL, but no affinity data reported for these 10 receptor groups');
         } else {
             setReceptorStatus(null);
         }
     } catch (err) {
         if (err.name === 'AbortError') return;
         receptorMatchBadge.textContent = '0/10';
-        receptorSourceText.textContent = 'เชื่อมต่อไม่สำเร็จ';
-        setReceptorStatus('ไม่สามารถโหลดข้อมูล Receptor Affinity ได้', { isError: true, showRetry: true });
+        receptorSourceText.textContent = 'Connection failed';
+        setReceptorStatus('Unable to load Receptor Affinity data', { isError: true, showRetry: true });
     } finally {
         refreshReceptorsBtn.disabled = false;
     }
@@ -589,7 +610,7 @@ async function initFastaSamples() {
             btn.textContent = `${s.label} (${s.length} aa)`;
             btn.addEventListener('click', () => {
                 fastaTextarea.value = s.fasta;
-                fastaFileName.textContent = `เลือกตัวอย่าง: ${s.label}`;
+                fastaFileName.textContent = `Selected sample: ${s.label}`;
                 fastaModalError.classList.remove('visible');
             });
             fastaSamplesList.appendChild(btn);
@@ -615,20 +636,20 @@ function updateProteinInfoPanel(protein) {
     if (protein.organism) metaParts.push(protein.organism);
     molSmilesDisplay.textContent = metaParts.length > 0 ? metaParts.join(' · ') : protein.header;
 
-    statLabel1.textContent = 'มวลโมเลกุล';
+    statLabel1.textContent = 'Molecular Weight';
     statWeight.textContent = st.molecularWeightKDa.toFixed(2);
     statUnit1.textContent = 'kDa';
 
-    statLabel2.textContent = 'จุดไอโซอิเล็กทริก (pI)';
+    statLabel2.textContent = 'Isoelectric Point (pI)';
     statAtoms.textContent = `${st.isoelectricPoint.toFixed(2)}`;
 
     statLabel3.textContent = 'GRAVY Hydropathy';
     statBonds.textContent = `${st.gravy >= 0 ? '+' : ''}${st.gravy.toFixed(2)}`;
 
-    statLabel4.textContent = 'ประจุ (pH 7.4)';
+    statLabel4.textContent = 'Net Charge (pH 7.4)';
     statRings.textContent = `${st.chargeAt74 >= 0 ? '+' : ''}${st.chargeAt74.toFixed(1)}`;
 
-    legendTitle.textContent = 'กลุ่มกรดอะมิโน';
+    legendTitle.textContent = 'Amino Acid Groups';
     legendList.innerHTML = '';
     const groups = [
         { key: 'hydrophobic', label: 'Hydrophobic', color: '#3b82f6' },
@@ -651,16 +672,16 @@ function updateProteinInfoPanel(protein) {
 }
 
 function renderProteinRightPanel(protein) {
-    rightPanelTitle.textContent = 'Protein Sequence';
-    const chainsCount = protein.structure?.chains?.length || 1;
-    receptorMatchBadge.textContent = `${protein.structure?.totalResiduesRendered || protein.stats.length} aa`;
+    activeProteinData = protein;
+    proteinTabButtons.forEach((b) => b.classList.toggle('active', b.dataset.tab === activeProteinTab));
 
+    receptorMatchBadge.textContent = `${protein.structure?.totalResiduesRendered || protein.stats.length} aa`;
     receptorSourceText.textContent = protein.cached
         ? `${protein.source} · Cache`
         : protein.source;
 
     if (protein.externalUrl) {
-        receptorChemblLink.textContent = protein.pdbId || protein.uniprotId || 'เปิดฐานข้อมูล';
+        receptorChemblLink.textContent = protein.pdbId || protein.uniprotId || 'Open Source';
         receptorChemblLink.href = protein.externalUrl;
         receptorChemblLink.style.display = 'inline';
     } else {
@@ -681,6 +702,19 @@ function renderProteinRightPanel(protein) {
     } else {
         proteinRecordBar.style.display = 'none';
     }
+
+    if (activeProteinTab === 'docking') {
+        renderProteinDockingTab(protein);
+    } else if (activeProteinTab === 'summary') {
+        renderProteinSummaryTab(protein);
+    } else {
+        renderProteinSequenceTab(protein);
+    }
+}
+
+function renderProteinSequenceTab(protein) {
+    rightPanelTitle.textContent = 'Protein Sequence';
+    const chainsCount = protein.structure?.chains?.length || 1;
 
     if (protein.isSchematicFallback && protein.notice) {
         setReceptorStatus(protein.notice);
@@ -728,14 +762,644 @@ function renderProteinRightPanel(protein) {
     receptorList.appendChild(seqBox);
 
     rightPanelFooter.innerHTML = protein.structure?.hasPlddt
-        ? '<span>น้ำเงิน: pLDDT >90</span><span>ส้ม: <50</span>'
-        : '<span>N-term (น้ำเงิน) → C-term (แดง)</span>';
+        ? '<span>Blue: pLDDT >90</span><span>Orange: <50</span>'
+        : '<span>N-term (Blue) → C-term (Red)</span>';
+}
+
+function renderProteinDockingTab(protein) {
+    rightPanelTitle.textContent = 'Molecular Docking';
+    if (protein.isSchematicFallback && protein.notice && !isDocking) {
+        setReceptorStatus(protein.notice);
+    } else if (!isDocking) {
+        setReceptorStatus(null);
+    }
+
+    receptorList.innerHTML = '';
+    const section = document.createElement('div');
+    section.className = 'dock-section';
+
+    // 1. New IUPAC Ligand Search Form for Docking
+    const form = document.createElement('form');
+    form.className = 'dock-form';
+    form.autocomplete = 'off';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'dock-input';
+    input.placeholder = 'Enter IUPAC to dock, e.g. dopamine';
+    input.disabled = isDocking;
+
+    const runBtn = document.createElement('button');
+    runBtn.type = 'submit';
+    runBtn.className = 'dock-run-btn';
+    runBtn.disabled = isDocking;
+    runBtn.textContent = isDocking ? 'Docking...' : 'Dock';
+
+    form.appendChild(input);
+    form.appendChild(runBtn);
+    form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const q = input.value.trim();
+        if (!q) return;
+        runDockingRequest({ iupacQuery: q });
+    });
+    section.appendChild(form);
+
+    // 2. Quick-pick Ligands from SQLite History (or starter suggestions if history is empty)
+    const histTitle = document.createElement('div');
+    histTitle.className = 'dock-sub-title';
+    histTitle.textContent = historyItems.length > 0
+        ? 'Select ligand from search history:'
+        : 'No history yet — try a starter ligand:';
+    section.appendChild(histTitle);
+
+    const pickerList = document.createElement('div');
+    pickerList.className = 'dock-picker-list';
+
+    const quickList = historyItems.length > 0
+        ? historyItems.slice(0, 12).map((it) => ({
+            label: it.iupacName || it.name || it.smiles,
+            smiles: it.smiles,
+            formula: it.formula,
+        }))
+        : [
+            { label: 'Dopamine', smiles: 'NCCc1ccc(O)c(O)c1', formula: 'C₈H₁₁NO₂' },
+            { label: 'Amphetamine', smiles: 'CC(N)Cc1ccccc1', formula: 'C₉H₁₃N' },
+            { label: 'Caffeine', smiles: 'Cn1cnc2c1c(=O)n(C)c(=O)n2C', formula: 'C₈H₁₀N₄O₂' },
+            { label: 'Aspirin', smiles: 'CC(=O)Oc1ccccc1C(=O)O', formula: 'C₉H₈O₄' },
+        ];
+
+    for (const item of quickList) {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'dock-ligand-chip';
+        if (activeDockResult && activeDockResult.ligandSmiles === item.smiles) {
+            chip.classList.add('active');
+        }
+        chip.disabled = isDocking;
+        chip.title = `${item.label} (${item.smiles})`;
+        chip.textContent = item.formula ? `${item.label} · ${item.formula}` : item.label;
+        chip.addEventListener('click', () => {
+            runDockingRequest({ smiles: item.smiles, ligandName: item.label });
+        });
+        pickerList.appendChild(chip);
+    }
+    section.appendChild(pickerList);
+
+    // 3. Docking Results Card (if a docking run completed)
+    if (activeDockResult && activeDockResult.poses?.length > 0) {
+        const res = activeDockResult;
+        const activePose = res.poses[activeDockPoseIdx] || res.poses[0];
+
+        const card = document.createElement('div');
+        card.className = 'dock-result-card';
+
+        const head = document.createElement('div');
+        head.className = 'dock-result-head';
+        const ligTitle = document.createElement('span');
+        ligTitle.className = 'dock-ligand-title';
+        ligTitle.textContent = res.ligandName;
+        ligTitle.title = `${res.ligandName} (${res.ligandSmiles})`;
+
+        const engTag = document.createElement('span');
+        engTag.className = `dock-engine-tag${res.isRealVina ? ' vina' : ''}`;
+        engTag.textContent = res.isRealVina ? 'AutoDock Vina' : 'Preliminary';
+        head.appendChild(ligTitle);
+        head.appendChild(engTag);
+        card.appendChild(head);
+
+        // Pocket info pill row
+        const pocketMeta = document.createElement('div');
+        pocketMeta.className = 'protein-seq-summary';
+        pocketMeta.innerHTML = `
+            <span class="protein-meta-pill">Pocket: ${res.pocket?.source || 'Auto'}</span>
+            <span class="protein-meta-pill">${res.elapsedMs} ms</span>
+        `;
+        card.appendChild(pocketMeta);
+
+        // Camera & clear buttons
+        const actRow = document.createElement('div');
+        actRow.className = 'dock-actions-row';
+
+        const focusBtn = document.createElement('button');
+        focusBtn.type = 'button';
+        focusBtn.className = 'dock-action-btn';
+        focusBtn.textContent = 'Focus Pocket';
+        focusBtn.addEventListener('click', () => renderer.focusDockedPocket(true));
+
+        const fullBtn = document.createElement('button');
+        fullBtn.type = 'button';
+        fullBtn.className = 'dock-action-btn';
+        fullBtn.textContent = 'Full Protein';
+        fullBtn.addEventListener('click', () => renderer.frameProtein(true));
+
+        const aiBtn = document.createElement('button');
+        aiBtn.type = 'button';
+        aiBtn.className = 'dock-action-btn';
+        aiBtn.textContent = 'AI Summary';
+        aiBtn.addEventListener('click', () => {
+            activeProteinTab = 'summary';
+            renderProteinRightPanel(protein);
+        });
+
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'dock-action-btn danger';
+        clearBtn.textContent = 'Clear';
+        clearBtn.addEventListener('click', () => {
+            activeDockResult = null;
+            activeDockPoseIdx = 0;
+            aiPromptPreviewText = '';
+            aiPromptPreviewVisible = false;
+            renderer.clearDockedPose();
+            renderer.frameProtein(true);
+            renderProteinDockingTab(protein);
+        });
+
+        actRow.appendChild(focusBtn);
+        actRow.appendChild(fullBtn);
+        actRow.appendChild(aiBtn);
+        actRow.appendChild(clearBtn);
+        card.appendChild(actRow);
+
+        // Top Poses selector
+        const posesTitle = document.createElement('div');
+        posesTitle.className = 'dock-sub-title';
+        posesTitle.textContent = `Top ${res.poses.length} Poses (${activePose.unit}):`;
+        card.appendChild(posesTitle);
+
+        const posesList = document.createElement('div');
+        posesList.className = 'dock-poses-list';
+        res.poses.forEach((pose, idx) => {
+            const pBtn = document.createElement('button');
+            pBtn.type = 'button';
+            pBtn.className = `dock-pose-btn${idx === activeDockPoseIdx ? ' active' : ''}`;
+            const c = pose.counts || { hbond: 0, saltBridge: 0, hydrophobic: 0 };
+            pBtn.innerHTML = `
+                <span>Pose #${pose.rank} · H:${c.hbond} S:${c.saltBridge} Φ:${c.hydrophobic}</span>
+                <span class="dock-pose-score">${pose.score.toFixed(2)}</span>
+            `;
+            pBtn.addEventListener('click', () => {
+                activeDockPoseIdx = idx;
+                renderer.setDockedPose(pose, { focusPocket: false });
+                renderProteinDockingTab(protein);
+            });
+            posesList.appendChild(pBtn);
+        });
+        card.appendChild(posesList);
+
+        // Contacting pocket residues list
+        if (activePose.interactions?.length > 0) {
+            const contTitle = document.createElement('div');
+            contTitle.className = 'dock-sub-title';
+            contTitle.textContent = 'Pocket Interactions:';
+            card.appendChild(contTitle);
+
+            const contactsList = document.createElement('div');
+            contactsList.className = 'dock-contacts-list';
+            const typeMap = {
+                hbond: { label: 'H-Bond', cls: 'dock-tag-hbond' },
+                'salt-bridge': { label: 'Salt Bridge', cls: 'dock-tag-salt' },
+                hydrophobic: { label: 'Hydrophobic', cls: 'dock-tag-hydro' },
+            };
+            for (const inter of activePose.interactions.slice(0, 10)) {
+                const tm = typeMap[inter.type] || { label: inter.type, cls: '' };
+                const row = document.createElement('div');
+                row.className = 'dock-contact-row';
+                row.innerHTML = `
+                    <span>${inter.residueLabel} (${inter.atomName})</span>
+                    <span class="${tm.cls}">${tm.label} · ${inter.distance}Å</span>
+                `;
+                contactsList.appendChild(row);
+            }
+            card.appendChild(contactsList);
+        }
+
+        // Scientific disclaimer
+        const disc = document.createElement('div');
+        disc.className = 'dock-disclaimer';
+        disc.textContent = res.disclaimer;
+        card.appendChild(disc);
+
+        section.appendChild(card);
+    }
+
+    receptorList.appendChild(section);
+    rightPanelFooter.innerHTML = '<span class="dock-tag-hbond">Cyan: H-Bond</span><span class="dock-tag-salt">Pink: Salt</span><span class="dock-tag-hydro">Amber: Hydrophobic</span>';
+}
+
+async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName = null }) {
+    if (!activeProteinData || isDocking) return;
+
+    isDocking = true;
+    setReceptorStatus(`Running Molecular Docking (${ligandName || iupacQuery || smiles})...`);
+    renderProteinDockingTab(activeProteinData);
+
+    try {
+        const body = {
+            smiles,
+            iupacQuery,
+            ligandName,
+            seqHash: activeProteinData.seqHash,
+            centerOffset: activeProteinData.structure?.centerOffset || { x: 0, y: 0, z: 0 },
+            isAlphaFold: Boolean(activeProteinData.structure?.hasPlddt),
+            fallbackStructure: activeProteinData.structure || null,
+        };
+
+        const res = await fetch('/api/dock', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 404 && !data.error) {
+            throw new Error('Route /api/dock/summary not found — please restart npm start (or run npm run dev) to load the latest Express routes.');
+        }
+        if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        // If user searched a brand new IUPAC ligand inside Docking tab, save it to SQLite history too!
+        if (iupacQuery && data.ligandSmiles) {
+            try {
+                const parsed = parseSMILES(data.ligandSmiles);
+                const info = computeMoleculeInfo(parsed);
+                await saveSearchToHistory({
+                    smiles: data.ligandSmiles,
+                    iupacName: data.ligandName || iupacQuery,
+                    name: iupacQuery,
+                    info,
+                });
+            } catch {
+                // Non-fatal
+            }
+        }
+
+        activeDockResult = data;
+        activeDockPoseIdx = 0;
+        aiPromptPreviewText = '';
+        aiPromptPreviewVisible = false;
+        if (data.poses?.length > 0) {
+            renderer.setDockedPose(data.poses[0], { focusPocket: true });
+        }
+        setReceptorStatus(null);
+    } catch (err) {
+        setReceptorStatus(err.message || 'Unable to complete docking', { isError: true });
+    } finally {
+        isDocking = false;
+        if (activeProteinData && currentViewKind === 'protein') {
+            renderProteinRightPanel(activeProteinData);
+        }
+    }
+}
+
+// --- Gemini AI Summary Tab ---
+
+async function fetchGeminiModelsConfig() {
+    try {
+        const res = await fetch('/api/ai/models', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data.models) && data.models.length > 0) {
+            geminiModels = data.models;
+        }
+        geminiKeyConfigured = Boolean(data.configured);
+        if (data.defaultModel && !geminiModels.some((m) => m.id === selectedGeminiModel)) {
+            selectedGeminiModel = data.defaultModel;
+        }
+    } catch {
+        // Ignore config check error
+    }
+}
+
+function escapeHtml(str) {
+    return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+function formatInlineMarkdown(escaped) {
+    return escaped
+        .replace(/\$([^$\n]+?)\$/g, '$1')
+        .replace(/\\(?:text|mathrm|ce)\{([^{}]*)\}/g, '$1')
+        .replace(/`([^`]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+}
+
+function renderSafeMarkdown(mdText) {
+    const lines = String(mdText || '').split(/\r?\n/);
+    let html = '';
+    let inUl = false;
+    let inOl = false;
+
+    const closeLists = () => {
+        if (inUl) { html += '</ul>'; inUl = false; }
+        if (inOl) { html += '</ol>'; inOl = false; }
+    };
+
+    for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line) {
+            closeLists();
+            continue;
+        }
+        const hMatch = line.match(/^#{1,4}\s+(.+)$/);
+        if (hMatch) {
+            closeLists();
+            html += `<h4>${formatInlineMarkdown(escapeHtml(hMatch[1]))}</h4>`;
+            continue;
+        }
+        const ulMatch = line.match(/^[-*•]\s+(.+)$/);
+        if (ulMatch) {
+            if (inOl) { html += '</ol>'; inOl = false; }
+            if (!inUl) { html += '<ul>'; inUl = true; }
+            html += `<li>${formatInlineMarkdown(escapeHtml(ulMatch[1]))}</li>`;
+            continue;
+        }
+        const olMatch = line.match(/^\d+\.\s+(.+)$/);
+        if (olMatch) {
+            if (inUl) { html += '</ul>'; inUl = false; }
+            if (!inOl) { html += '<ol>'; inOl = true; }
+            html += `<li>${formatInlineMarkdown(escapeHtml(olMatch[1]))}</li>`;
+            continue;
+        }
+        closeLists();
+        html += `<p>${formatInlineMarkdown(escapeHtml(line))}</p>`;
+    }
+    closeLists();
+    return html;
+}
+
+function buildSummaryRequestPayload(protein, dockRes, pose) {
+    let ligFormula = null;
+    let ligMw = null;
+    try {
+        const info = computeMoleculeInfo(parseSMILES(dockRes.ligandSmiles));
+        ligFormula = info.formulaPretty;
+        ligMw = Number(info.molecularWeight.toFixed(2));
+    } catch {
+        // Optional
+    }
+
+    return {
+        model: selectedGeminiModel,
+        protein: {
+            name: protein.name,
+            uniprotId: protein.uniprotId,
+            pdbId: protein.pdbId,
+            gene: protein.gene,
+            organism: protein.organism,
+            length: protein.stats?.length,
+            source: protein.source,
+            meanPlddt: protein.structure?.meanPlddt ?? null,
+        },
+        ligand: {
+            name: dockRes.ligandName,
+            smiles: dockRes.ligandSmiles,
+            formula: ligFormula,
+            molecularWeight: ligMw,
+        },
+        docking: {
+            engine: dockRes.engine,
+            pocketSource: dockRes.pocket?.source,
+        },
+        pose: {
+            rank: pose.rank,
+            score: pose.score,
+            unit: pose.unit,
+            counts: pose.counts,
+            interactions: pose.interactions,
+            contactResidues: pose.contactResidues,
+        },
+    };
+}
+
+function getSummaryCacheKey(protein, dockRes, pose, model) {
+    return `${protein?.seqHash || ''}:${dockRes?.ligandSmiles || ''}:pose${pose?.rank || 1}:${model}`;
+}
+
+function renderProteinSummaryTab(protein) {
+    rightPanelTitle.textContent = 'AI Interaction Summary';
+    if (!isSummarizingAI) {
+        if (activeAiError) {
+            setReceptorStatus(activeAiError, { isError: true });
+        } else {
+            setReceptorStatus(null);
+        }
+    }
+
+    receptorList.innerHTML = '';
+    const section = document.createElement('div');
+    section.className = 'ai-section';
+
+    // 1. Model Selector & .env API Key Status Card
+    const configCard = document.createElement('div');
+    configCard.className = 'ai-config-card';
+
+    const labelRow = document.createElement('div');
+    labelRow.className = 'ai-model-row';
+    const lbl = document.createElement('span');
+    lbl.className = 'dock-sub-title';
+    lbl.textContent = 'Gemini Model:';
+
+    const keyBadge = document.createElement('span');
+    keyBadge.className = 'ai-key-badge';
+    keyBadge.innerHTML = `<span class="ai-key-dot${geminiKeyConfigured ? '' : ' missing'}"></span><span>${geminiKeyConfigured ? '.env Key Ready' : 'Set GEMINI_API_KEY in .env'}</span>`;
+    labelRow.appendChild(lbl);
+    labelRow.appendChild(keyBadge);
+    configCard.appendChild(labelRow);
+
+    const select = document.createElement('select');
+    select.className = 'ai-model-select';
+    select.disabled = isSummarizingAI;
+    for (const m of geminiModels) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = m.label || m.id;
+        if (m.id === selectedGeminiModel) opt.selected = true;
+        select.appendChild(opt);
+    }
+    select.addEventListener('change', () => {
+        selectedGeminiModel = select.value;
+        activeAiError = null;
+        renderProteinSummaryTab(protein);
+    });
+    configCard.appendChild(select);
+    section.appendChild(configCard);
+
+    // 2. Require an active docked pose first
+    if (!activeDockResult || !activeDockResult.poses?.length) {
+        const empty = document.createElement('div');
+        empty.className = 'ai-empty-state';
+        empty.textContent = 'Run a Molecular Docking pose in the Docking tab first, then return here to summarize what each pocket interaction means using Gemini AI.';
+        section.appendChild(empty);
+
+        const goBtn = document.createElement('button');
+        goBtn.type = 'button';
+        goBtn.className = 'ai-secondary-btn';
+        goBtn.textContent = '← Go to Docking Tab';
+        goBtn.addEventListener('click', () => {
+            activeProteinTab = 'docking';
+            renderProteinRightPanel(protein);
+        });
+        section.appendChild(goBtn);
+
+        receptorList.appendChild(section);
+        rightPanelFooter.innerHTML = '<span>Powered by Gemini API</span><span>.env config</span>';
+        return;
+    }
+
+    const activePose = activeDockResult.poses[activeDockPoseIdx] || activeDockResult.poses[0];
+    const counts = activePose.counts || { hbond: 0, saltBridge: 0, hydrophobic: 0 };
+
+    // 3. Active Pose Context Pills
+    const ctxPills = document.createElement('div');
+    ctxPills.className = 'protein-seq-summary';
+    ctxPills.innerHTML = `
+        <span class="protein-meta-pill">${escapeHtml(activeDockResult.ligandName)}</span>
+        <span class="protein-meta-pill">Pose #${activePose.rank} (${activePose.score.toFixed(2)})</span>
+        <span class="protein-meta-pill">H:${counts.hbond} S:${counts.saltBridge} Φ:${counts.hydrophobic}</span>
+    `;
+    section.appendChild(ctxPills);
+
+    // 4. Generate & Preview Prompt Buttons
+    const cacheKey = getSummaryCacheKey(protein, activeDockResult, activePose, selectedGeminiModel);
+    const cachedSummary = aiSummaryCache.get(cacheKey);
+
+    const btnRow = document.createElement('div');
+    btnRow.className = 'ai-btn-row';
+
+    const genBtn = document.createElement('button');
+    genBtn.type = 'button';
+    genBtn.className = 'ai-generate-btn';
+    genBtn.disabled = isSummarizingAI;
+    genBtn.textContent = isSummarizingAI
+        ? 'Analyzing with Gemini...'
+        : (cachedSummary ? 'Regenerate Summary' : 'Generate AI Summary');
+    genBtn.addEventListener('click', () => runGeminiSummary(protein, activeDockResult, activePose));
+
+    const promptBtn = document.createElement('button');
+    promptBtn.type = 'button';
+    promptBtn.className = 'ai-secondary-btn';
+    promptBtn.textContent = aiPromptPreviewVisible ? 'Hide Prompt' : 'Prompt';
+    promptBtn.title = 'Inspect the pre-built prompt sent to Gemini';
+    promptBtn.addEventListener('click', () => togglePromptPreview(protein, activeDockResult, activePose));
+
+    btnRow.appendChild(genBtn);
+    btnRow.appendChild(promptBtn);
+    section.appendChild(btnRow);
+
+    // 5. Optional Prompt Preview Box
+    if (aiPromptPreviewVisible && aiPromptPreviewText) {
+        const promptBox = document.createElement('pre');
+        promptBox.className = 'ai-prompt-box';
+        promptBox.textContent = aiPromptPreviewText;
+        section.appendChild(promptBox);
+    }
+
+    // 6. Rendered Gemini Summary Card
+    if (cachedSummary) {
+        const sumCard = document.createElement('div');
+        sumCard.className = 'ai-summary-card';
+
+        const meta = document.createElement('div');
+        meta.className = 'ai-summary-meta';
+        const tok = cachedSummary.usage?.totalTokenCount
+            ? `${cachedSummary.usage.totalTokenCount} tokens`
+            : 'Gemini API';
+        meta.innerHTML = `<span>${escapeHtml(cachedSummary.model)}</span><span>${tok}</span>`;
+        sumCard.appendChild(meta);
+
+        const mdDiv = document.createElement('div');
+        mdDiv.className = 'ai-markdown';
+        mdDiv.innerHTML = renderSafeMarkdown(cachedSummary.summary);
+        sumCard.appendChild(mdDiv);
+
+        section.appendChild(sumCard);
+    }
+
+    receptorList.appendChild(section);
+    rightPanelFooter.innerHTML = '<span>Powered by Gemini API</span><span>Pocket Analysis</span>';
+}
+
+async function togglePromptPreview(protein, dockRes, pose) {
+    if (aiPromptPreviewVisible) {
+        aiPromptPreviewVisible = false;
+        renderProteinSummaryTab(protein);
+        return;
+    }
+
+    try {
+        const payload = buildSummaryRequestPayload(protein, dockRes, pose);
+        const res = await fetch('/api/dock/summary', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...payload, previewOnly: true }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 404 && !data.error) {
+            setReceptorStatus('Route /api/dock/summary not found — please restart npm start (or use npm run dev).', { isError: true });
+            return;
+        }
+        if (res.ok && data.prompt) {
+            aiPromptPreviewText = data.prompt;
+            aiPromptPreviewVisible = true;
+            renderProteinSummaryTab(protein);
+        } else {
+            setReceptorStatus(data.error || `Unable to preview prompt (HTTP ${res.status})`, { isError: true });
+        }
+    } catch {
+        setReceptorStatus('Unable to preview prompt', { isError: true });
+    }
+}
+
+async function runGeminiSummary(protein, dockRes, pose) {
+    if (isSummarizingAI) return;
+
+    isSummarizingAI = true;
+    activeAiError = null;
+    setReceptorStatus(`Sending pocket interactions to ${selectedGeminiModel}...`);
+    renderProteinSummaryTab(protein);
+
+    try {
+        const payload = buildSummaryRequestPayload(protein, dockRes, pose);
+        const res = await fetch('/api/dock/summary', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 404 && !data.error) {
+            throw new Error('Route /api/dock/summary not found — please restart npm start (or run npm run dev) to load the latest Express routes.');
+        }
+        if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        geminiKeyConfigured = true;
+        activeAiError = null;
+        const cacheKey = getSummaryCacheKey(protein, dockRes, pose, selectedGeminiModel);
+        aiSummaryCache.set(cacheKey, data);
+        if (data.prompt) aiPromptPreviewText = data.prompt;
+        setReceptorStatus(null);
+    } catch (err) {
+        activeAiError = err.message || 'Failed to generate AI summary';
+        setReceptorStatus(activeAiError, { isError: true });
+    } finally {
+        isSummarizingAI = false;
+        if (activeProteinData && currentViewKind === 'protein') {
+            renderProteinRightPanel(activeProteinData);
+        }
+    }
 }
 
 async function loadProteinFASTA(fastaText, { recordIndex = 0, forceRefresh = false } = {}) {
     fastaModalError.classList.remove('visible');
     submitFastaBtn.disabled = true;
-    submitFastaBtn.innerHTML = '<span>กำลังดึงโครงสร้าง 3 มิติ...</span>';
+    submitFastaBtn.innerHTML = '<span>Fetching 3D Structure...</span>';
     refreshReceptorsBtn.disabled = true;
 
     try {
@@ -745,6 +1409,9 @@ async function loadProteinFASTA(fastaText, { recordIndex = 0, forceRefresh = fal
             body: JSON.stringify({ fasta: fastaText, recordIndex, refresh: forceRefresh }),
         });
         const data = await res.json().catch(() => ({}));
+        if (res.status === 404 && !data.error) {
+            throw new Error('Route /api/dock/summary not found — please restart npm start (or run npm run dev) to load the latest Express routes.');
+        }
         if (!res.ok) {
             throw new Error(data.error || `HTTP ${res.status}`);
         }
@@ -755,6 +1422,9 @@ async function loadProteinFASTA(fastaText, { recordIndex = 0, forceRefresh = fal
 
         activeFastaText = fastaText;
         activeFastaIndex = data.selectedIndex || 0;
+        activeDockResult = null;
+        activeDockPoseIdx = 0;
+        activeProteinTab = 'docking';
         activeSmiles = null;
         renderHistoryPills();
 
@@ -765,13 +1435,13 @@ async function loadProteinFASTA(fastaText, { recordIndex = 0, forceRefresh = fal
         closeFastaModal();
     } catch (err) {
         if (fastaModalBackdrop.classList.contains('open')) {
-            showFastaModalError(err.message || 'ไม่สามารถนำเข้า FASTA ได้');
+            showFastaModalError(err.message || 'Unable to import FASTA');
         } else {
-            showError(err.message || 'ไม่สามารถโหลดโครงสร้างโปรตีนได้');
+            showError(err.message || 'Unable to load protein structure');
         }
     } finally {
         submitFastaBtn.disabled = false;
-        submitFastaBtn.innerHTML = '<span>สร้างโครงสร้าง 3 มิติ</span>';
+        submitFastaBtn.innerHTML = '<span>Build 3D Structure</span>';
         refreshReceptorsBtn.disabled = false;
     }
 }
@@ -783,7 +1453,7 @@ function renderHistoryPills() {
         clearHistoryBtn.style.display = 'none';
         const hint = document.createElement('span');
         hint.className = 'history-empty';
-        hint.textContent = 'ไม่พบเซิร์ฟเวอร์ Express/SQLite (รัน npm start เพื่อเปิดใช้งานประวัติ)';
+        hint.textContent = 'Express/SQLite server unavailable (run npm start to enable history)';
         historyContainer.appendChild(hint);
         return;
     }
@@ -792,7 +1462,7 @@ function renderHistoryPills() {
         clearHistoryBtn.style.display = 'none';
         const empty = document.createElement('span');
         empty.className = 'history-empty';
-        empty.textContent = 'ยังไม่มีประวัติการค้นหา — ลองกรอกชื่อ IUPAC ด้านบนแล้วกดสร้างโมเลกุล';
+        empty.textContent = 'No search history yet — enter an IUPAC name above to generate a 3D molecule';
         historyContainer.appendChild(empty);
         return;
     }
@@ -806,7 +1476,7 @@ function renderHistoryPills() {
         if (item.smiles === activeSmiles) {
             pill.classList.add('active');
         }
-        pill.title = `${displayTitle} · SMILES: ${item.smiles}${item.searchCount > 1 ? ` (ค้นหา ${item.searchCount} ครั้ง)` : ''}`;
+        pill.title = `${displayTitle} · SMILES: ${item.smiles}${item.searchCount > 1 ? ` (searched ${item.searchCount}×)` : ''}`;
 
         const mainBtn = document.createElement('button');
         mainBtn.type = 'button';
@@ -835,8 +1505,8 @@ function renderHistoryPills() {
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
         delBtn.className = 'history-pill-del';
-        delBtn.title = 'ลบออกจากประวัติ';
-        delBtn.setAttribute('aria-label', `ลบ ${displayTitle} ออกจากประวัติ`);
+        delBtn.title = 'Remove from history';
+        delBtn.setAttribute('aria-label', `Remove ${displayTitle} from history`);
         delBtn.textContent = '×';
         delBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -886,7 +1556,7 @@ async function renderFromSmiles(smilesStr, { iupacName = null, name = null, sour
 async function searchByIUPAC(rawQuery) {
     const query = (rawQuery || '').trim();
     if (!query) {
-        showError('กรุณากรอกชื่อ IUPAC เช่น 2-acetoxybenzoic acid หรือ propan-2-ol');
+        showError('Please enter an IUPAC name, e.g. 2-acetoxybenzoic acid or propan-2-ol');
         return;
     }
     if (isResolving) return;
@@ -902,7 +1572,7 @@ async function searchByIUPAC(rawQuery) {
             recordHistory: true,
         });
     } catch (err) {
-        showError(err.message || 'ไม่สามารถแปลงชื่อ IUPAC เป็นโครงสร้าง 3 มิติได้');
+        showError(err.message || 'Unable to convert IUPAC name to 3D structure');
     } finally {
         setLoadingState(false);
     }
@@ -937,6 +1607,18 @@ proteinRecordSelect.addEventListener('change', () => {
     }
 });
 
+proteinTabButtons.forEach((btn) => {
+    btn.addEventListener('click', async () => {
+        activeProteinTab = btn.dataset.tab;
+        if (activeProteinTab === 'summary') {
+            await fetchGeminiModelsConfig();
+        }
+        if (activeProteinData && currentViewKind === 'protein') {
+            renderProteinRightPanel(activeProteinData);
+        }
+    });
+});
+
 colorButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
         const scheme = btn.dataset.color;
@@ -960,7 +1642,7 @@ window.addEventListener('keydown', (e) => {
 
 const readFastaFile = (file) => {
     if (!file) return;
-    fastaFileName.textContent = `ไฟล์ที่เลือก: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
+    fastaFileName.textContent = `Selected file: ${file.name} (${(file.size / 1024).toFixed(1)} KB)`;
     const reader = new FileReader();
     reader.onload = () => {
         fastaTextarea.value = String(reader.result || '');
@@ -1036,6 +1718,7 @@ function hydrateInitialHistory() {
 // Boot
 async function boot() {
     initFastaSamples();
+    fetchGeminiModelsConfig();
     const hydrated = hydrateInitialHistory();
     if (!hydrated) {
         await fetchHistory();
