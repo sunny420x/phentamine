@@ -1022,11 +1022,133 @@ function serializeLigandToMolV2000(mol3d) {
     return lines.join('\n') + '\n';
 }
 
-function parseVinaOutputPdbqt(pdbqtText, ligand, centerOffset, pocketGrid) {
+const AUTODOCK_TYPE_TO_ELEMENT = {
+    C: 'C', A: 'C',
+    N: 'N', NA: 'N', NS: 'N',
+    O: 'O', OA: 'O', OS: 'O',
+    S: 'S', SA: 'S',
+    P: 'P',
+    F: 'F',
+    CL: 'Cl',
+    BR: 'Br',
+    I: 'I',
+    B: 'B',
+    SI: 'Si',
+    H: 'H', HD: 'H', HS: 'H',
+};
+
+const COVALENT_RADIUS = {
+    C: 0.76, N: 0.71, O: 0.66, S: 1.05, P: 1.07,
+    F: 0.57, Cl: 1.02, Br: 1.20, I: 1.39, B: 0.84, Si: 1.11,
+};
+
+function parsePdbqtElement(line) {
+    // AutoDock PDBQT stores atom type in columns 77-79 (last whitespace-delimited token)
+    const adType = (line.slice(76, 80).trim() || line.trim().split(/\s+/).pop() || '').toUpperCase();
+    if (AUTODOCK_TYPE_TO_ELEMENT[adType]) {
+        return AUTODOCK_TYPE_TO_ELEMENT[adType];
+    }
+    const atomName = line.slice(12, 16).trim().replace(/[^A-Za-z]/g, '');
+    const upper = atomName.toUpperCase();
+    if (upper.startsWith('CL')) return 'Cl';
+    if (upper.startsWith('BR')) return 'Br';
+    if (upper.startsWith('SI')) return 'Si';
+    return upper[0] || 'C';
+}
+
+function extractPdbqtHeavyAtoms(blockText, cx = 0, cy = 0, cz = 0) {
+    const atoms = [];
+    for (const line of blockText.split(/\r?\n/)) {
+        if (!line.startsWith('ATOM') && !line.startsWith('HETATM')) continue;
+        const el = parsePdbqtElement(line);
+        if (el === 'H') continue;
+        const x = Number.parseFloat(line.slice(30, 38).trim()) - cx;
+        const y = Number.parseFloat(line.slice(38, 46).trim()) - cy;
+        const z = Number.parseFloat(line.slice(46, 54).trim()) - cz;
+        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+            atoms.push({ x, y, z, element: el });
+        }
+    }
+    return atoms;
+}
+
+/**
+ * Open Babel reorders ligand atoms into a torsion tree (ROOT / BRANCH) when writing PDBQT,
+ * and AutoDock Vina preserves that PDBQT order in its output.
+ * By matching the pre-docking ligand.pdbqt coordinates against ligand.heavyAtoms (same coords),
+ * we recover the exact 1-to-1 bijection pdbqtIndex -> originalHeavyIndex!
+ */
+export function buildPdbqtToOriginalHeavyMap(inputPdbqtText, heavyAtoms) {
+    const pdbqtAtoms = extractPdbqtHeavyAtoms(inputPdbqtText, 0, 0, 0);
+    if (pdbqtAtoms.length !== heavyAtoms.length) return null;
+
+    const usedOrig = new Set();
+    const mapping = new Array(pdbqtAtoms.length);
+
+    for (let k = 0; k < pdbqtAtoms.length; k++) {
+        const pa = pdbqtAtoms[k];
+        let bestIdx = -1;
+        let bestDist = Infinity;
+
+        for (let i = 0; i < heavyAtoms.length; i++) {
+            if (usedOrig.has(i)) continue;
+            const ha = heavyAtoms[i];
+            if (ha.element !== pa.element) continue;
+            const d = Math.hypot(pa.x - ha.x, pa.y - ha.y, pa.z - ha.z);
+            if (d < bestDist) {
+                bestDist = d;
+                bestIdx = i;
+            }
+        }
+
+        // Fallback ignoring element only if coordinates match identically (<0.05 Å)
+        if (bestIdx < 0 || bestDist > 0.15) {
+            for (let i = 0; i < heavyAtoms.length; i++) {
+                if (usedOrig.has(i)) continue;
+                const ha = heavyAtoms[i];
+                const d = Math.hypot(pa.x - ha.x, pa.y - ha.y, pa.z - ha.z);
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestIdx = i;
+                }
+            }
+        }
+
+        if (bestIdx < 0 || bestDist > 0.25) return null;
+        usedOrig.add(bestIdx);
+        mapping[k] = bestIdx;
+    }
+
+    return mapping;
+}
+
+function inferCovalentBondsFromCoords(atoms) {
+    const bonds = [];
+    for (let i = 0; i < atoms.length; i++) {
+        const a = atoms[i];
+        const rA = COVALENT_RADIUS[a.element] || 0.77;
+        for (let j = i + 1; j < atoms.length; j++) {
+            const b = atoms[j];
+            const rB = COVALENT_RADIUS[b.element] || 0.77;
+            const d = Math.hypot(
+                a.position.x - b.position.x,
+                a.position.y - b.position.y,
+                a.position.z - b.position.z
+            );
+            if (d >= 0.4 && d <= rA + rB + 0.42) {
+                bonds.push({ from: i, to: j, order: 1, isAromatic: false });
+            }
+        }
+    }
+    return bonds;
+}
+
+export function parseVinaOutputPdbqt(pdbqtText, ligand, centerOffset, pocketGrid, pdbqtToOrig = null) {
     const models = pdbqtText.split(/^ENDMDL/m).filter((m) => m.includes('ATOM') || m.includes('HETATM'));
     const cx = centerOffset?.x || 0;
     const cy = centerOffset?.y || 0;
     const cz = centerOffset?.z || 0;
+    const n = ligand.heavyAtoms.length;
 
     const poses = [];
     for (let mIdx = 0; mIdx < Math.min(5, models.length); mIdx++) {
@@ -1034,56 +1156,78 @@ function parseVinaOutputPdbqt(pdbqtText, ligand, centerOffset, pocketGrid) {
         const scoreMatch = block.match(/REMARK VINA RESULT:\s+([-\d.]+)/);
         const score = scoreMatch ? Number.parseFloat(scoreMatch[1]) : 0;
 
-        const dockedCoords = [];
-        for (const line of block.split(/\r?\n/)) {
-            if (!line.startsWith('ATOM') && !line.startsWith('HETATM')) continue;
-            const x = Number.parseFloat(line.slice(30, 38).trim()) - cx;
-            const y = Number.parseFloat(line.slice(38, 46).trim()) - cy;
-            const z = Number.parseFloat(line.slice(46, 54).trim()) - cz;
-            const atomName = line.slice(12, 16).trim();
-            const el = atomName.replace(/[^A-Za-z]/g, '')[0]?.toUpperCase() || 'C';
-            if (el === 'H') continue;
-            if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
-                dockedCoords.push({ x, y, z, element: el });
-            }
-        }
+        const dockedCoords = extractPdbqtHeavyAtoms(block, cx, cy, cz);
+        if (dockedCoords.length < n) continue;
 
-        if (dockedCoords.length < ligand.heavyAtoms.length) continue;
-
-        const flat = new Float64Array(ligand.heavyAtoms.length * 3);
-        let sx = 0, sy = 0, sz = 0;
-        const allAtoms = [];
+        const useExactMap = Array.isArray(pdbqtToOrig) && pdbqtToOrig.length === n;
+        const flat = new Float64Array(n * 3);
+        const allAtoms = new Array(n);
         const heavyIdToNew = new Map();
+        let sx = 0, sy = 0, sz = 0;
 
-        for (let i = 0; i < ligand.heavyAtoms.length; i++) {
-            const p = dockedCoords[i];
-            flat[i * 3] = p.x;
-            flat[i * 3 + 1] = p.y;
-            flat[i * 3 + 2] = p.z;
-            sx += p.x; sy += p.y; sz += p.z;
-            heavyIdToNew.set(ligand.heavyAtoms[i].id, i);
-            allAtoms.push({
-                id: i,
-                element: ligand.heavyAtoms[i].element,
-                charge: ligand.heavyAtoms[i].charge || 0,
-                position: { x: Number(p.x.toFixed(3)), y: Number(p.y.toFixed(3)), z: Number(p.z.toFixed(3)) },
-            });
+        if (useExactMap) {
+            // Re-place Vina's torsion-tree-ordered atoms back into original heavyAtoms indices
+            for (let k = 0; k < n; k++) {
+                const origIdx = pdbqtToOrig[k];
+                const p = dockedCoords[k];
+                const ha = ligand.heavyAtoms[origIdx];
+                flat[origIdx * 3] = p.x;
+                flat[origIdx * 3 + 1] = p.y;
+                flat[origIdx * 3 + 2] = p.z;
+                sx += p.x; sy += p.y; sz += p.z;
+                heavyIdToNew.set(ha.id, origIdx);
+                allAtoms[origIdx] = {
+                    id: origIdx,
+                    element: ha.element,
+                    charge: ha.charge || 0,
+                    position: { x: Number(p.x.toFixed(3)), y: Number(p.y.toFixed(3)), z: Number(p.z.toFixed(3)) },
+                };
+            }
+        } else {
+            for (let k = 0; k < n; k++) {
+                const p = dockedCoords[k];
+                flat[k * 3] = p.x;
+                flat[k * 3 + 1] = p.y;
+                flat[k * 3 + 2] = p.z;
+                sx += p.x; sy += p.y; sz += p.z;
+                allAtoms[k] = {
+                    id: k,
+                    element: p.element,
+                    charge: 0,
+                    position: { x: Number(p.x.toFixed(3)), y: Number(p.y.toFixed(3)), z: Number(p.z.toFixed(3)) },
+                };
+            }
         }
 
-        const bonds = [];
-        for (const b of ligand.mol3d.bonds) {
-            if (heavyIdToNew.has(b.from) && heavyIdToNew.has(b.to)) {
-                bonds.push({
-                    from: heavyIdToNew.get(b.from),
-                    to: heavyIdToNew.get(b.to),
-                    order: b.order,
-                    isAromatic: Boolean(b.isAromatic),
-                });
+        let bonds = [];
+        if (useExactMap) {
+            let hasStretchedBond = false;
+            for (const b of ligand.mol3d.bonds) {
+                if (heavyIdToNew.has(b.from) && heavyIdToNew.has(b.to)) {
+                    const fromIdx = heavyIdToNew.get(b.from);
+                    const toIdx = heavyIdToNew.get(b.to);
+                    const a = allAtoms[fromIdx].position;
+                    const c = allAtoms[toIdx].position;
+                    if (Math.hypot(a.x - c.x, a.y - c.y, a.z - c.z) > 2.6) {
+                        hasStretchedBond = true;
+                        break;
+                    }
+                    bonds.push({
+                        from: fromIdx,
+                        to: toIdx,
+                        order: b.order,
+                        isAromatic: Boolean(b.isAromatic),
+                    });
+                }
             }
+            if (hasStretchedBond) {
+                bonds = inferCovalentBondsFromCoords(allAtoms);
+            }
+        } else {
+            bonds = inferCovalentBondsFromCoords(allAtoms);
         }
 
         const analysis = analyzePoseInteractions(ligand, flat, pocketGrid);
-        const n = ligand.heavyAtoms.length;
         poses.push({
             rank: poses.length + 1,
             score: Number(score.toFixed(2)),
@@ -1292,6 +1436,8 @@ async function runAutoDockVina(
         onStageProgress?.({ progress: 12, stage: 'preparing_ligand' });
         fs.writeFileSync(ligMolPath, serializeLigandToMolV2000(ligand.mol3d), 'utf8');
         await execFileAsync('obabel', ['-imol', ligMolPath, '-opdbqt', '-O', ligPdbqtPath, '-h'], { timeout: 15000 });
+        const ligPdbqtText = fs.readFileSync(ligPdbqtPath, 'utf8');
+        const pdbqtToOrig = buildPdbqtToOriginalHeavyMap(ligPdbqtText, ligand.heavyAtoms);
 
         const cx = pocket.center.x + (centerOffset?.x || 0);
         const cy = pocket.center.y + (centerOffset?.y || 0);
@@ -1329,7 +1475,7 @@ async function runAutoDockVina(
             (a) => Math.hypot(a.x - pocket.center.x, a.y - pocket.center.y, a.z - pocket.center.z) <= 16.5
         );
         const pocketGrid = buildSpatialGrid(pocketAtoms.length ? pocketAtoms : allProteinAtoms, 4.0);
-        const poses = parseVinaOutputPdbqt(outText, ligand, centerOffset, pocketGrid);
+        const poses = parseVinaOutputPdbqt(outText, ligand, centerOffset, pocketGrid, pdbqtToOrig);
         return poses.length > 0 ? poses : null;
     } finally {
         fs.rmSync(tmpDir, { recursive: true, force: true });
