@@ -157,6 +157,7 @@ export const TRANSLATIONS = {
         modeRibbon: 'Ribbon',
         modeSurface: 'Surface',
         modeCaTrace: 'Cα Trace',
+        ligandStyleTag: 'Ligand',
 
         // Tooltips
         atomSub: 'Atomic #{num} · Atom #{idx}',
@@ -391,6 +392,7 @@ export const TRANSLATIONS = {
         modeRibbon: 'Ribbon',
         modeSurface: 'Surface',
         modeCaTrace: 'Cα Trace',
+        ligandStyleTag: 'ลิแกนด์',
 
         // Tooltips
         atomSub: 'เลขอะตอม {num} · อะตอม #{idx}',

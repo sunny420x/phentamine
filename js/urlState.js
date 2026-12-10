@@ -25,6 +25,9 @@ export function serializeAppStateToParams(state = {}) {
             if (Number.isInteger(poseNum) && poseNum > 1) {
                 params.set('pose', String(poseNum));
             }
+            if (state.ligandMode && VALID_MODES.has(state.ligandMode) && state.ligandMode !== 'ball-and-stick') {
+                params.set('lmode', state.ligandMode);
+            }
         }
         if (Array.isArray(state.screening) && state.screening.length > 0) {
             const seen = new Set();
@@ -67,6 +70,8 @@ export function parseAppStateFromSearch(searchStr = '') {
     const tab = VALID_TABS.has(rawTab) ? rawTab : 'docking';
     const rawMode = (params.get('mode') || '').trim().toLowerCase();
     const mode = VALID_MODES.has(rawMode) ? rawMode : 'ball-and-stick';
+    const rawLigMode = (params.get('lmode') || '').trim().toLowerCase();
+    const ligandMode = VALID_MODES.has(rawLigMode) ? rawLigMode : 'ball-and-stick';
     const rawColor = (params.get('color') || '').trim().toLowerCase();
     const color = VALID_COLORS.has(rawColor) ? rawColor : null;
     const dock = (params.get('dock') || '').trim() || null;
@@ -100,6 +105,7 @@ export function parseAppStateFromSearch(searchStr = '') {
         name,
         tab,
         mode,
+        ligandMode,
         color,
         dock,
         pose,

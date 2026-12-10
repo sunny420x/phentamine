@@ -51,6 +51,9 @@ const toggleLabelsBtn = document.getElementById('toggleLabelsBtn');
 const toggleRotateBtn = document.getElementById('toggleRotateBtn');
 const resetCameraBtn = document.getElementById('resetCameraBtn');
 const modeButtons = document.querySelectorAll('.mode-btn');
+const ligandModeDivider = document.getElementById('ligandModeDivider');
+const ligandModeGroup = document.getElementById('ligandModeGroup');
+const ligandModeButtons = document.querySelectorAll('.ligand-mode-btn');
 
 const atomTooltip = document.getElementById('atomTooltip');
 const tooltipSymbol = document.getElementById('tooltipSymbol');
@@ -140,6 +143,7 @@ let showHydrogens = true;
 let showLabels = false;
 let autoRotate = false;
 let currentDisplayMode = 'ball-and-stick';
+let currentLigandMode = 'ball-and-stick';
 let currentProteinColor = 'spectrum';
 let isRestoringFromUrl = false;
 let activeSmiles = null;
@@ -345,6 +349,12 @@ function handleResidueHover(res, clientX, clientY) {
     atomTooltip.classList.add('visible');
 }
 
+function updateLigandControlVisibility() {
+    const show = currentViewKind === 'protein' && Boolean(activeDockResult && activeDockResult.poses?.length > 0);
+    if (ligandModeDivider) ligandModeDivider.style.display = show ? 'inline-block' : 'none';
+    if (ligandModeGroup) ligandModeGroup.style.display = show ? 'inline-flex' : 'none';
+}
+
 function setDockModeUI(kind) {
     currentViewKind = kind;
     const isProtein = kind === 'protein';
@@ -352,6 +362,7 @@ function setDockModeUI(kind) {
     proteinColorGroup.style.display = isProtein ? 'inline-flex' : 'none';
     proteinTabBar.style.display = isProtein ? 'grid' : 'none';
     proteinRecordBar.style.display = 'none';
+    updateLigandControlVisibility();
 
     const modeLabels = isProtein
         ? { 'ball-and-stick': t('modeRibbon'), 'space-filling': t('modeSurface'), stick: t('modeCaTrace') }
@@ -1111,6 +1122,7 @@ function renderProteinDockingTab(protein) {
             aiPromptPreviewVisible = false;
             renderer.clearDockedPose();
             renderer.frameProtein(true);
+            updateLigandControlVisibility();
             renderProteinDockingTab(protein);
             syncUrlState({ replace: true });
         });
@@ -1394,6 +1406,7 @@ async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName 
         if (data.poses?.length > 0) {
             renderer.setDockedPose(data.poses[0], { focusPocket: !hadPreviousDock });
         }
+        updateLigandControlVisibility();
         setReceptorStatus(null);
         syncUrlState({ replace: false });
     } catch (err) {
@@ -1430,6 +1443,7 @@ function selectScreenedLigand(entry) {
     aiPromptPreviewText = '';
     aiPromptPreviewVisible = false;
     renderer.setDockedPose(entry.poses[0], { focusPocket: false });
+    updateLigandControlVisibility();
     renderScreeningLeaderboard();
     renderProteinRightPanel(activeProteinData);
     syncUrlState({ replace: false });
@@ -1559,6 +1573,7 @@ async function runBatchScreeningRequest(rawText) {
         if (topHit?.poses?.length > 0) {
             renderer.setDockedPose(topHit.poses[0], { focusPocket: true });
         }
+        updateLigandControlVisibility();
         syncUrlState({ replace: false });
 
         if (data.errors && data.errors.length > 0) {
@@ -2015,6 +2030,7 @@ function applyImportedProtein(data, rawFastaText = null, { skipUrlSync = false, 
         renderScreeningLeaderboard();
     }
 
+    updateLigandControlVisibility();
     renderProteinRightPanel(data);
     if (!skipUrlSync) {
         syncUrlState({ replace: replaceUrl });
@@ -2914,6 +2930,7 @@ function syncUrlState({ replace = false } = {}) {
         color: currentProteinColor,
         dock: activeDockResult?.ligandSmiles || null,
         pose: activeDockResult ? activeDockPoseIdx + 1 : 1,
+        ligandMode: currentLigandMode,
         screening: screeningResults.map((r) => ({
             smiles: r.ligandSmiles,
             name: r.ligandName,
@@ -2946,6 +2963,11 @@ function applyDisplayPreferencesFromUrl(state) {
         currentDisplayMode = state.mode;
         modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === state.mode));
         renderer.setDisplayMode(state.mode);
+    }
+    if (state.ligandMode && state.ligandMode !== currentLigandMode) {
+        currentLigandMode = state.ligandMode;
+        ligandModeButtons.forEach((b) => b.classList.toggle('active', b.dataset.ligandMode === state.ligandMode));
+        renderer.setLigandDisplayMode(state.ligandMode);
     }
     if (state.showHydrogens !== showHydrogens) {
         showHydrogens = state.showHydrogens;
@@ -3075,6 +3097,7 @@ async function restoreStateFromUrl({ isPopState = false } = {}) {
                 renderer.clearDockedPose();
             }
 
+            updateLigandControlVisibility();
             renderScreeningLeaderboard();
             renderProteinRightPanel(activeProteinData);
             return true;
@@ -3140,6 +3163,7 @@ clearScreeningBtn.addEventListener('click', () => {
     activeDockPoseIdx = 0;
     renderer.clearDockedPose();
     if (activeProteinData) renderer.frameProtein(true);
+    updateLigandControlVisibility();
     renderScreeningLeaderboard();
     if (activeProteinData && currentViewKind === 'protein') {
         renderProteinRightPanel(activeProteinData);
@@ -3336,6 +3360,16 @@ modeButtons.forEach((btn) => {
         currentDisplayMode = mode;
         modeButtons.forEach((b) => b.classList.toggle('active', b === btn));
         renderer.setDisplayMode(mode);
+        syncUrlState({ replace: true });
+    });
+});
+
+ligandModeButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+        const mode = btn.dataset.ligandMode;
+        currentLigandMode = mode;
+        ligandModeButtons.forEach((b) => b.classList.toggle('active', b === btn));
+        renderer.setLigandDisplayMode(mode);
         syncUrlState({ replace: true });
     });
 });

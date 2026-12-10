@@ -27,6 +27,7 @@ export class MoleculeRenderer3D {
         this.proteinData = null;
         this.proteinColorScheme = 'spectrum'; // 'spectrum' | 'plddt' | 'secondary'
         this.displayMode = 'ball-and-stick'; // 'ball-and-stick' | 'space-filling' | 'stick'
+        this.ligandDisplayMode = 'ball-and-stick'; // 'ball-and-stick' | 'space-filling' | 'stick'
         this.showHydrogens = true;
         this.showLabels = false;
         this.autoRotate = false;
@@ -345,6 +346,14 @@ export class MoleculeRenderer3D {
         }
     }
 
+    setLigandDisplayMode(mode) {
+        if (this.ligandDisplayMode === mode) return;
+        this.ligandDisplayMode = mode;
+        if (this.renderKind === 'protein' && this.activeDockedPose) {
+            this.setDockedPose(this.activeDockedPose, { focusPocket: false });
+        }
+    }
+
     setShowHydrogens(show) {
         this.showHydrogens = show;
         this._applyVisibility();
@@ -420,21 +429,29 @@ export class MoleculeRenderer3D {
 
         this.activeDockedPose = pose;
         const { atoms, bonds } = pose.ligand;
+        const ligMode = this.ligandDisplayMode || 'ball-and-stick';
 
-        // 1. Render Docked Ligand Atoms (Ball-and-Stick, slightly emphasized for visibility inside ribbon)
+        // 1. Render Docked Ligand Atoms (respects ligandDisplayMode: ball-and-stick | space-filling | stick)
         for (const atom of atoms) {
             if (!this.showHydrogens && atom.element === 'H') continue;
             const mat = this._getAtomMaterial(atom.element);
-            const r = atom.element === 'H' ? 0.24 : Math.max(0.38, Math.min(0.56, getElementData(atom.element).covRadius * 0.56));
+            let r;
+            if (ligMode === 'space-filling') {
+                r = this._getAtomRadius(atom.element, 'space-filling');
+            } else if (ligMode === 'stick') {
+                r = atom.element === 'H' ? 0.11 : 0.155;
+            } else {
+                r = atom.element === 'H' ? 0.24 : Math.max(0.38, Math.min(0.56, getElementData(atom.element).covRadius * 0.56));
+            }
             const mesh = new THREE.Mesh(this.sphereGeo, mat);
             mesh.position.set(atom.position.x, atom.position.y, atom.position.z);
             mesh.scale.setScalar(r);
             this.dockingGroup.add(mesh);
         }
 
-        // 2. Render Docked Ligand Bonds (split-color single/double/triple/aromatic)
-        const baseR = 0.13;
-        for (const bond of bonds) {
+        // 2. Render Docked Ligand Bonds (skipped in space-filling; thicker in stick mode)
+        const baseR = ligMode === 'stick' ? 0.155 : 0.13;
+        if (ligMode !== 'space-filling') for (const bond of bonds) {
             const atomA = atoms[bond.from];
             const atomB = atoms[bond.to];
             if (!atomA || !atomB) continue;
