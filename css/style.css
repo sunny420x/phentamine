@@ -1423,7 +1423,7 @@ html, body {
     position: absolute;
     right: 16px;
     top: 122px;
-    bottom: 84px;
+    bottom: var(--receptor-bottom, 20px);
     width: 320px;
     padding: 14px;
     border-radius: var(--radius-lg);
@@ -1432,6 +1432,7 @@ html, body {
     flex-direction: column;
     gap: 10px;
     overflow: hidden;
+    transition: bottom 0.22s ease;
 }
 
 .receptor-panel.collapsed {
@@ -2975,9 +2976,9 @@ html, body {
 .dock-toast {
     position: fixed;
     right: 16px;
-    bottom: 16px;
+    bottom: 20px;
     z-index: 60;
-    width: 300px;
+    width: 320px;
     padding: 11px 13px;
     border-radius: var(--radius-md);
     border: 1px solid rgba(56, 189, 248, 0.38);
@@ -3824,7 +3825,8 @@ html, body {
 
 /* Responsive adjustments */
 @media (max-width: 960px) {
-    .receptor-panel {
+    .receptor-panel,
+    .dock-toast {
         width: 264px;
     }
 }
@@ -3840,7 +3842,10 @@ html, body {
     .receptor-panel {
         width: 220px;
         top: 128px;
-        bottom: 78px;
+        bottom: var(--receptor-bottom, 20px);
+    }
+    .dock-toast {
+        width: 220px;
     }
     .controls-hint {
         display: none;

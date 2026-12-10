@@ -1453,6 +1453,26 @@ function renderProteinDockingTab(protein) {
     rightPanelFooter.innerHTML = `<span class="dock-tag-hbond">${t('dockFooterHbond')}</span><span class="dock-tag-salt">${t('dockFooterSalt')}</span><span class="dock-tag-hydro">${t('dockFooterHydro')}</span>`;
 }
 
+function syncReceptorPanelToastClearance() {
+    if (!receptorPanel) return;
+    if (!dockToast || !dockToast.classList.contains('visible')) {
+        receptorPanel.style.removeProperty('--receptor-bottom');
+        return;
+    }
+    requestAnimationFrame(() => {
+        if (!dockToast.classList.contains('visible')) {
+            receptorPanel.style.removeProperty('--receptor-bottom');
+            return;
+        }
+        const toastBottom = parseFloat(window.getComputedStyle(dockToast).bottom) || 20;
+        const toastHeight = Math.ceil(dockToast.getBoundingClientRect().height || dockToast.offsetHeight || 0);
+        const gap = 10; // Matches .left-column gap between .info-card and .smiles-card
+        if (toastHeight > 0) {
+            receptorPanel.style.setProperty('--receptor-bottom', `${toastBottom + toastHeight + gap}px`);
+        }
+    });
+}
+
 function hideDockToast() {
     if (dockToastHideTimer) {
         clearTimeout(dockToastHideTimer);
@@ -1461,6 +1481,7 @@ function hideDockToast() {
     if (!dockToast) return;
     dockToast.classList.remove('visible');
     dockToast.setAttribute('aria-hidden', 'true');
+    syncReceptorPanelToastClearance();
 }
 
 function showDockToast({ state = 'running', title = 'AutoDock Vina', progress = 0, stageText = '', metaText = '', autoHideMs = 0 }) {
@@ -1480,6 +1501,8 @@ function showDockToast({ state = 'running', title = 'AutoDock Vina', progress = 
     if (dockToastFill) dockToastFill.style.width = `${state === 'failed' ? 100 : clampedPct}%`;
     if (dockToastStage) dockToastStage.textContent = stageText;
     if (dockToastMeta) dockToastMeta.textContent = metaText;
+
+    syncReceptorPanelToastClearance();
 
     if (autoHideMs > 0) {
         dockToastHideTimer = setTimeout(() => {
