@@ -1,0 +1,962 @@
+/**
+ * renderer3d.js
+ * Three.js 3D Molecule Renderer with:
+ * - Glossy studio lighting (RoomEnvironment IBL + 3-point lights)
+ * - Ball-and-Stick, Space-Filling (CPK), and Stick modes
+ * - Split-color single, double (in-plane), triple, and aromatic (inward dashed) bonds
+ * - Instant toggle for Hydrogens (H) and crisp screen-projected Atom Labels
+ * - Smooth camera framing, OrbitControls, Auto-Rotate, and Atom Hover Raycasting
+ */
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { getElementData, formatCharge } from './chemistry.js';
+
+const UP_VEC = new THREE.Vector3(0, 1, 0);
+
+export class MoleculeRenderer3D {
+    constructor(canvas, labelsContainer, onHoverAtom = null, onHoverResidue = null) {
+        this.canvas = canvas;
+        this.labelsContainer = labelsContainer;
+        this.onHoverAtom = onHoverAtom;
+        this.onHoverResidue = onHoverResidue;
+
+        this.renderKind = 'molecule'; // 'molecule' | 'protein'
+        this.molecule = null;
+        this.proteinData = null;
+        this.proteinColorScheme = 'spectrum'; // 'spectrum' | 'plddt' | 'secondary'
+        this.displayMode = 'ball-and-stick'; // 'ball-and-stick' | 'space-filling' | 'stick'
+        this.showHydrogens = true;
+        this.showLabels = false;
+        this.autoRotate = false;
+
+        this.atomMeshes = [];
+        this.bondEntries = [];
+        this.labelEntries = [];
+        this.proteinPickMeshes = [];
+        this.proteinHoverMarker = null;
+        this.disposableGeometries = [];
+        this.disposableMaterials = [];
+        this.materialCache = new Map();
+        this.hoveredAtomIndex = -1;
+        this._activeHighlightMat = null;
+
+        // Smooth camera transition state
+        this.cameraTransition = null;
+        this.defaultCameraPos = new THREE.Vector3(0, 1.5, 10);
+        this.defaultTarget = new THREE.Vector3(0, 0, 0);
+
+        this._initScene();
+        this._initInteraction();
+        this._startLoop();
+    }
+
+    _initScene() {
+        this.scene = new THREE.Scene();
+
+        const width = this.canvas.clientWidth || window.innerWidth;
+        const height = this.canvas.clientHeight || window.innerHeight;
+
+        this.camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 300);
+        this.camera.position.copy(this.defaultCameraPos);
+
+        this.renderer = new THREE.WebGLRenderer({
+            canvas: this.canvas,
+            antialias: true,
+            alpha: true,
+            powerPreference: 'high-performance',
+        });
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        this.renderer.setSize(width, height, false);
+        this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        this.renderer.toneMappingExposure = 1.08;
+        this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+        // Studio reflections via RoomEnvironment
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        this.envRT = pmrem.fromScene(new RoomEnvironment(), 0.04);
+        this.scene.environment = this.envRT.texture;
+        this.scene.environmentIntensity = 0.55;
+        pmrem.dispose();
+
+        // 3-point studio lighting
+        const hemi = new THREE.HemisphereLight(0xe2e8f0, 0x0f172a, 0.65);
+        this.scene.add(hemi);
+
+        const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
+        keyLight.position.set(10, 14, 12);
+        this.scene.add(keyLight);
+
+        const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.65);
+        rimLight.position.set(-12, -6, -10);
+        this.scene.add(rimLight);
+
+        const fillLight = new THREE.DirectionalLight(0xfef3c7, 0.35);
+        fillLight.position.set(-10, 6, 10);
+        this.scene.add(fillLight);
+
+        // OrbitControls
+        this.controls = new OrbitControls(this.camera, this.canvas);
+        this.controls.enableDamping = true;
+        this.controls.dampingFactor = 0.07;
+        this.controls.rotateSpeed = 0.85;
+        this.controls.zoomSpeed = 0.95;
+        this.controls.panSpeed = 0.75;
+        this.controls.minDistance = 1.8;
+        this.controls.maxDistance = 85;
+        this.controls.autoRotate = this.autoRotate;
+        this.controls.autoRotateSpeed = 1.6;
+
+        // Cancel smooth camera lerp if user starts dragging
+        this.controls.addEventListener('start', () => {
+            this.cameraTransition = null;
+        });
+
+        // Root group for molecule meshes
+        this.moleculeGroup = new THREE.Group();
+        this.scene.add(this.moleculeGroup);
+
+        // Reusable shared geometries
+        this.sphereGeo = new THREE.SphereGeometry(1, 36, 28);
+        this.cylinderGeo = new THREE.CylinderGeometry(1, 1, 1, 20, 1, false);
+
+        // Resize handling
+        this._resizeObserver = new ResizeObserver(() => this._handleResize());
+        this._resizeObserver.observe(this.canvas.parentElement || document.body);
+        window.addEventListener('resize', () => this._handleResize());
+    }
+
+    _initInteraction() {
+        this.raycaster = new THREE.Raycaster();
+        this.pointer = new THREE.Vector2(-99, -99);
+        this._isPointerDown = false;
+
+        this.canvas.addEventListener('pointerdown', () => {
+            this._isPointerDown = true;
+        });
+        window.addEventListener('pointerup', () => {
+            this._isPointerDown = false;
+        });
+
+        this.canvas.addEventListener('pointermove', (e) => {
+            if (this._isPointerDown) {
+                this._clearHover();
+                return;
+            }
+            const rect = this.canvas.getBoundingClientRect();
+            this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+            this._checkHover(e.clientX, e.clientY);
+        });
+
+        this.canvas.addEventListener('pointerleave', () => {
+            this._clearHover();
+        });
+    }
+
+    _checkHover(clientX, clientY) {
+        if (this.renderKind === 'protein') {
+            if (this.proteinPickMeshes.length === 0) return;
+            this.raycaster.setFromCamera(this.pointer, this.camera);
+            const hits = this.raycaster.intersectObjects(this.proteinPickMeshes, false);
+            if (hits.length > 0 && hits[0].instanceId !== undefined) {
+                const hit = hits[0];
+                const residues = hit.object.userData.residues;
+                const res = residues?.[hit.instanceId];
+                if (res) {
+                    this.canvas.style.cursor = 'pointer';
+                    if (this.proteinHoverMarker) {
+                        this.proteinHoverMarker.position.set(res.x, res.y, res.z);
+                        this.proteinHoverMarker.visible = true;
+                    }
+                    if (this.onHoverResidue) {
+                        this.onHoverResidue(res, clientX, clientY);
+                    }
+                    return;
+                }
+            }
+            this._clearHover();
+            return;
+        }
+
+        if (!this.molecule || this.atomMeshes.length === 0) return;
+
+        const visibleMeshes = this.atomMeshes.filter((m) => m.visible);
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        const hits = this.raycaster.intersectObjects(visibleMeshes, false);
+
+        if (hits.length > 0) {
+            const mesh = hits[0].object;
+            const atomIdx = mesh.userData.atomIndex;
+            if (atomIdx !== this.hoveredAtomIndex) {
+                this._setHoverHighlight(atomIdx);
+            }
+            this.canvas.style.cursor = 'pointer';
+            if (this.onHoverAtom) {
+                this.onHoverAtom(this.molecule.atoms[atomIdx], clientX, clientY);
+            }
+        } else {
+            this._clearHover();
+        }
+    }
+
+    _setHoverHighlight(atomIdx) {
+        // Restore previous & dispose temporary highlight material
+        if (this.hoveredAtomIndex >= 0 && this.atomMeshes[this.hoveredAtomIndex]) {
+            const prevMesh = this.atomMeshes[this.hoveredAtomIndex];
+            prevMesh.material = prevMesh.userData.baseMaterial;
+        }
+        if (this._activeHighlightMat) {
+            this._activeHighlightMat.dispose();
+            this._activeHighlightMat = null;
+        }
+        this.hoveredAtomIndex = atomIdx;
+        if (atomIdx >= 0 && this.atomMeshes[atomIdx]) {
+            const mesh = this.atomMeshes[atomIdx];
+            const highlightMat = mesh.userData.baseMaterial.clone();
+            highlightMat.emissive = new THREE.Color(0x38bdf8);
+            highlightMat.emissiveIntensity = 0.42;
+            mesh.material = highlightMat;
+            this._activeHighlightMat = highlightMat;
+        }
+    }
+
+    _clearHover() {
+        if (this.hoveredAtomIndex >= 0) {
+            this._setHoverHighlight(-1);
+        }
+        if (this.proteinHoverMarker) {
+            this.proteinHoverMarker.visible = false;
+        }
+        this.canvas.style.cursor = 'grab';
+        if (this.onHoverAtom) {
+            this.onHoverAtom(null, 0, 0);
+        }
+        if (this.onHoverResidue) {
+            this.onHoverResidue(null, 0, 0);
+        }
+    }
+
+    _getAtomMaterial(elementSymbol) {
+        const key = `atom:${elementSymbol}`;
+        if (this.materialCache.has(key)) {
+            return this.materialCache.get(key);
+        }
+        const el = getElementData(elementSymbol);
+        const mat = new THREE.MeshPhysicalMaterial({
+            color: el.color,
+            roughness: elementSymbol === 'H' ? 0.22 : 0.28,
+            metalness: 0.05,
+            clearcoat: 0.45,
+            clearcoatRoughness: 0.16,
+        });
+        this.materialCache.set(key, mat);
+        return mat;
+    }
+
+    _getBondMaterial(elementSymbol, isDashed = false) {
+        const key = `bond:${elementSymbol}:${isDashed ? 'dash' : 'solid'}`;
+        if (this.materialCache.has(key)) {
+            return this.materialCache.get(key);
+        }
+        const el = getElementData(elementSymbol);
+        const baseColor = new THREE.Color(el.color);
+        if (isDashed) {
+            baseColor.lerp(new THREE.Color(0x94a3b8), 0.35);
+        }
+        const mat = new THREE.MeshStandardMaterial({
+            color: baseColor,
+            roughness: 0.36,
+            metalness: 0.08,
+        });
+        this.materialCache.set(key, mat);
+        return mat;
+    }
+
+    _getAtomRadius(elementSymbol, mode) {
+        const el = getElementData(elementSymbol);
+        if (mode === 'space-filling') {
+            return el.vdwRadius * 0.88;
+        }
+        if (mode === 'stick') {
+            return 0.145;
+        }
+        // ball-and-stick
+        if (elementSymbol === 'H') return 0.25;
+        return Math.max(0.32, Math.min(0.56, el.covRadius * 0.52));
+    }
+
+    /**
+     * Loads a new small molecule and renders it in 3D.
+     */
+    setMolecule(molecule, resetView = true) {
+        this.renderKind = 'molecule';
+        this.molecule = molecule;
+        this.proteinData = null;
+        this.controls.maxDistance = 85;
+        this._clearHover();
+        this._rebuildSceneObjects();
+        if (resetView) {
+            this.frameMolecule(true);
+        }
+    }
+
+    /**
+     * Loads a parsed protein structure (from AlphaFold DB / RCSB PDB / ESMFold / Schematic) and renders it in 3D.
+     */
+    setProtein(proteinData, resetView = true) {
+        this.renderKind = 'protein';
+        this.proteinData = proteinData;
+        this.molecule = null;
+        this.proteinColorScheme = proteinData?.structure?.hasPlddt ? 'plddt' : 'spectrum';
+        this._clearHover();
+        this._rebuildProteinObjects();
+        if (resetView) {
+            this.frameProtein(true);
+        }
+        return this.proteinColorScheme;
+    }
+
+    setProteinColorScheme(scheme) {
+        if (this.proteinColorScheme === scheme) return;
+        this.proteinColorScheme = scheme;
+        if (this.renderKind === 'protein' && this.proteinData) {
+            this._rebuildProteinObjects();
+        }
+    }
+
+    setDisplayMode(mode) {
+        if (this.displayMode === mode) return;
+        this.displayMode = mode;
+        if (this.renderKind === 'protein' && this.proteinData) {
+            this._rebuildProteinObjects();
+        } else if (this.molecule) {
+            this._rebuildSceneObjects();
+        }
+    }
+
+    setShowHydrogens(show) {
+        this.showHydrogens = show;
+        this._applyVisibility();
+    }
+
+    setShowLabels(show) {
+        this.showLabels = show;
+        this._applyVisibility();
+    }
+
+    setAutoRotate(enabled) {
+        this.autoRotate = enabled;
+        this.controls.autoRotate = enabled;
+    }
+
+    resetCamera() {
+        if (this.renderKind === 'protein') {
+            this.frameProtein(true);
+        } else {
+            this.frameMolecule(true);
+        }
+    }
+
+    _clearMoleculeGroup() {
+        while (this.moleculeGroup.children.length > 0) {
+            this.moleculeGroup.remove(this.moleculeGroup.children[0]);
+        }
+        for (const geo of this.disposableGeometries) geo.dispose();
+        for (const mat of this.disposableMaterials) mat.dispose();
+        this.disposableGeometries = [];
+        this.disposableMaterials = [];
+        this.atomMeshes = [];
+        this.bondEntries = [];
+        this.labelEntries = [];
+        this.proteinPickMeshes = [];
+        this.proteinHoverMarker = null;
+        if (this.labelsContainer) {
+            this.labelsContainer.innerHTML = '';
+        }
+    }
+
+    /**
+     * Computes a perpendicular offset vector for double/triple/aromatic bonds.
+     * For aromatic bonds, points strictly INWARD toward the aromatic ring centroid.
+     * For double bonds, lies inside the plane of connected substituents.
+     */
+    _computeBondOffsetDirection(bond, pA, pB, ringCentroids) {
+        const { atoms, adj } = this.molecule;
+        const bondDir = new THREE.Vector3().subVectors(pB, pA).normalize();
+
+        // If aromatic bond inside a ring, orient toward ring centroid!
+        if (bond.isAromatic) {
+            const atomA = atoms[bond.from];
+            const atomB = atoms[bond.to];
+            const sharedRingId = atomA.ringIds.find((rid) => atomB.ringIds.includes(rid));
+            if (sharedRingId !== undefined && ringCentroids.has(sharedRingId)) {
+                const mid = new THREE.Vector3().addVectors(pA, pB).multiplyScalar(0.5);
+                const toCenter = new THREE.Vector3().subVectors(ringCentroids.get(sharedRingId), mid);
+                toCenter.addScaledVector(bondDir, -toCenter.dot(bondDir));
+                if (toCenter.lengthSq() > 1e-5) {
+                    return toCenter.normalize();
+                }
+            }
+        }
+
+        // Otherwise find a neighbor of A or B to define the local molecular plane
+        for (const [endIdx, otherIdx] of [[bond.from, bond.to], [bond.to, bond.from]]) {
+            const endPos = endIdx === bond.from ? pA : pB;
+            for (const nb of adj[endIdx]) {
+                if (nb.to === otherIdx) continue;
+                const nbAtom = atoms[nb.to];
+                const nbPos = new THREE.Vector3(nbAtom.position.x, nbAtom.position.y, nbAtom.position.z);
+                const v = new THREE.Vector3().subVectors(nbPos, endPos);
+                // Project perpendicular to bondDir (in the plane of the substituent!)
+                v.addScaledVector(bondDir, -v.dot(bondDir));
+                if (v.lengthSq() > 1e-4) {
+                    return v.normalize();
+                }
+            }
+        }
+
+        // Fallback arbitrary perpendicular
+        const fallback = Math.abs(bondDir.x) < 0.85 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+        return new THREE.Vector3().crossVectors(bondDir, fallback).normalize();
+    }
+
+    _createCylinderSegment(start, end, radius, material) {
+        const vec = new THREE.Vector3().subVectors(end, start);
+        const len = vec.length();
+        if (len < 1e-5) return null;
+
+        const mesh = new THREE.Mesh(this.cylinderGeo, material);
+        mesh.scale.set(radius, len, radius);
+        mesh.position.addVectors(start, end).multiplyScalar(0.5);
+        mesh.quaternion.setFromUnitVectors(UP_VEC, vec.clone().normalize());
+        return mesh;
+    }
+
+    _addSplitBondCylinder(group, pA, pB, radius, matA, matB) {
+        const mid = new THREE.Vector3().addVectors(pA, pB).multiplyScalar(0.5);
+        const segA = this._createCylinderSegment(pA, mid, radius, matA);
+        const segB = this._createCylinderSegment(mid, pB, radius, matB);
+        if (segA) group.add(segA);
+        if (segB) group.add(segB);
+    }
+
+    _rebuildSceneObjects() {
+        this._clearMoleculeGroup();
+        if (!this.molecule) return;
+
+        const { atoms, bonds, rings } = this.molecule;
+        const mode = this.displayMode;
+
+        // Precompute ring centroids for inward aromatic dashed bonds
+        const ringCentroids = new Map();
+        for (const ring of rings) {
+            const c = new THREE.Vector3();
+            for (const ai of ring.atoms) {
+                const p = atoms[ai].position;
+                c.add(new THREE.Vector3(p.x, p.y, p.z));
+            }
+            c.divideScalar(ring.atoms.length);
+            ringCentroids.set(ring.id, c);
+        }
+
+        // 1. Create Atom Meshes & HTML Labels
+        for (let i = 0; i < atoms.length; i++) {
+            const atom = atoms[i];
+            const mat = this._getAtomMaterial(atom.element);
+            const radius = this._getAtomRadius(atom.element, mode);
+
+            const mesh = new THREE.Mesh(this.sphereGeo, mat);
+            mesh.position.set(atom.position.x, atom.position.y, atom.position.z);
+            mesh.scale.setScalar(radius);
+            mesh.userData = {
+                atomIndex: i,
+                element: atom.element,
+                isHydrogen: atom.element === 'H',
+                baseMaterial: mat,
+            };
+
+            this.moleculeGroup.add(mesh);
+            this.atomMeshes.push(mesh);
+
+            // Create floating label DOM node
+            if (this.labelsContainer) {
+                const el = document.createElement('div');
+                el.className = `atom-label atom-el-${atom.element.toLowerCase()}`;
+                const chargeStr = formatCharge(atom.charge);
+                el.textContent = `${atom.element}${chargeStr}`;
+                this.labelsContainer.appendChild(el);
+                this.labelEntries.push({
+                    el,
+                    atomIndex: i,
+                    isHydrogen: atom.element === 'H',
+                    worldPos: new THREE.Vector3(atom.position.x, atom.position.y, atom.position.z),
+                    radius,
+                });
+            }
+        }
+
+        // 2. Create Bond Meshes (skipped in space-filling mode)
+        if (mode !== 'space-filling') {
+            const baseRadius = mode === 'stick' ? 0.145 : 0.105;
+
+            for (const bond of bonds) {
+                const atomA = atoms[bond.from];
+                const atomB = atoms[bond.to];
+                const isHydrogenBond = atomA.element === 'H' || atomB.element === 'H';
+
+                const pA = new THREE.Vector3(atomA.position.x, atomA.position.y, atomA.position.z);
+                const pB = new THREE.Vector3(atomB.position.x, atomB.position.y, atomB.position.z);
+                const matA = this._getBondMaterial(atomA.element);
+                const matB = this._getBondMaterial(atomB.element);
+
+                const bondGroup = new THREE.Group();
+                const order = bond.order;
+
+                if (order === 1) {
+                    const r = isHydrogenBond ? baseRadius * 0.82 : baseRadius;
+                    this._addSplitBondCylinder(bondGroup, pA, pB, r, matA, matB);
+                } else if (order === 1.5) {
+                    // Aromatic bond: 1 solid outer stick + 1 dashed inward stick
+                    const offsetDir = this._computeBondOffsetDirection(bond, pA, pB, ringCentroids);
+                    const sep = mode === 'stick' ? 0.11 : 0.095;
+                    const solidR = baseRadius * 0.82;
+                    const dashR = baseRadius * 0.56;
+
+                    const sA = pA.clone().addScaledVector(offsetDir, -sep * 0.35);
+                    const sB = pB.clone().addScaledVector(offsetDir, -sep * 0.35);
+                    this._addSplitBondCylinder(bondGroup, sA, sB, solidR, matA, matB);
+
+                    // Dashed inner pi-bond (3 clean dashes inset from atom centers)
+                    const dStart = pA.clone().lerp(pB, 0.16).addScaledVector(offsetDir, sep * 1.15);
+                    const dEnd = pA.clone().lerp(pB, 0.84).addScaledVector(offsetDir, sep * 1.15);
+                    const dashMatA = this._getBondMaterial(atomA.element, true);
+                    const dashMatB = this._getBondMaterial(atomB.element, true);
+                    const numDashes = 3;
+                    for (let d = 0; d < numDashes; d++) {
+                        const t0 = d / numDashes + 0.05;
+                        const t1 = (d + 1) / numDashes - 0.05;
+                        const segStart = dStart.clone().lerp(dEnd, t0);
+                        const segEnd = dStart.clone().lerp(dEnd, t1);
+                        const segMat = (t0 + t1) * 0.5 < 0.5 ? dashMatA : dashMatB;
+                        const seg = this._createCylinderSegment(segStart, segEnd, dashR, segMat);
+                        if (seg) bondGroup.add(seg);
+                    }
+                } else if (order === 2) {
+                    const offsetDir = this._computeBondOffsetDirection(bond, pA, pB, ringCentroids);
+                    const sep = mode === 'stick' ? 0.105 : 0.095;
+                    const r = baseRadius * 0.68;
+
+                    const a1 = pA.clone().addScaledVector(offsetDir, sep);
+                    const b1 = pB.clone().addScaledVector(offsetDir, sep);
+                    const a2 = pA.clone().addScaledVector(offsetDir, -sep);
+                    const b2 = pB.clone().addScaledVector(offsetDir, -sep);
+
+                    this._addSplitBondCylinder(bondGroup, a1, b1, r, matA, matB);
+                    this._addSplitBondCylinder(bondGroup, a2, b2, r, matA, matB);
+                } else if (order >= 3) {
+                    const offsetDir = this._computeBondOffsetDirection(bond, pA, pB, ringCentroids);
+                    const sep = mode === 'stick' ? 0.125 : 0.115;
+                    const r = baseRadius * 0.56;
+
+                    this._addSplitBondCylinder(bondGroup, pA, pB, r, matA, matB);
+                    this._addSplitBondCylinder(
+                        bondGroup,
+                        pA.clone().addScaledVector(offsetDir, sep),
+                        pB.clone().addScaledVector(offsetDir, sep),
+                        r,
+                        matA,
+                        matB
+                    );
+                    this._addSplitBondCylinder(
+                        bondGroup,
+                        pA.clone().addScaledVector(offsetDir, -sep),
+                        pB.clone().addScaledVector(offsetDir, -sep),
+                        r,
+                        matA,
+                        matB
+                    );
+                }
+
+                this.moleculeGroup.add(bondGroup);
+                this.bondEntries.push({
+                    group: bondGroup,
+                    isHydrogenBond,
+                });
+            }
+        }
+
+        this._applyVisibility();
+    }
+
+    // --- 3D Protein Rendering (Ribbon/Tube, C-alpha Trace, Space-Fill) ---
+
+    _getResidueColor(residue, index, total) {
+        const c = new THREE.Color();
+        const scheme = this.proteinColorScheme;
+
+        if (scheme === 'plddt' && residue.plddt !== null && residue.plddt !== undefined) {
+            if (residue.plddt >= 90) return c.setHex(0x1d4ed8); // Very high (AlphaFold dark blue)
+            if (residue.plddt >= 70) return c.setHex(0x38bdf8); // Confident (cyan)
+            if (residue.plddt >= 50) return c.setHex(0xfacc15); // Low (yellow)
+            return c.setHex(0xf97316); // Very low (orange)
+        }
+
+        if (scheme === 'secondary') {
+            if (residue.ss === 'H') return c.setHex(0xec4899); // α-Helix (rose)
+            if (residue.ss === 'E') return c.setHex(0xf59e0b); // β-Sheet (amber)
+            return c.setHex(0x38bdf8); // Coil / loop (sky blue)
+        }
+
+        // Default: Rainbow spectrum (N-terminus blue -> C-terminus red)
+        const t = total > 1 ? index / (total - 1) : 0;
+        const hue = (1 - t) * 0.64; // 0.64 (blue) -> 0.0 (red)
+        return c.setHSL(hue, 0.78, 0.56);
+    }
+
+    _rebuildProteinObjects() {
+        this._clearMoleculeGroup();
+        const chains = this.proteinData?.structure?.chains;
+        if (!chains || chains.length === 0) return;
+
+        const mode = this.displayMode;
+        const tubeMat = new THREE.MeshPhysicalMaterial({
+            vertexColors: true,
+            roughness: 0.30,
+            metalness: 0.06,
+            clearcoat: 0.35,
+            clearcoatRoughness: 0.20,
+        });
+        this.disposableMaterials.push(tubeMat);
+
+        const sphereMat = new THREE.MeshPhysicalMaterial({
+            color: 0xffffff,
+            roughness: 0.28,
+            metalness: 0.05,
+            clearcoat: 0.38,
+            clearcoatRoughness: 0.18,
+        });
+        this.disposableMaterials.push(sphereMat);
+
+        const invisiblePickMat = new THREE.MeshBasicMaterial({
+            transparent: true,
+            opacity: 0,
+            depthWrite: false,
+        });
+        this.disposableMaterials.push(invisiblePickMat);
+
+        const dummy = new THREE.Object3D();
+
+        for (const chain of chains) {
+            const residues = chain.residues;
+            const total = residues.length;
+            if (total < 2) continue;
+
+            const enriched = residues.map((r, idx) => ({
+                ...r,
+                chainId: chain.id,
+                color: this._getResidueColor(r, idx, total),
+            }));
+
+            // 1. Smooth spline tubes for continuous segments (split if gap > 6.5 Å)
+            if (mode !== 'space-filling') {
+                const segments = [];
+                let curSeg = [enriched[0]];
+                for (let i = 1; i < total; i++) {
+                    const prev = enriched[i - 1];
+                    const curr = enriched[i];
+                    const dist = Math.hypot(curr.x - prev.x, curr.y - prev.y, curr.z - prev.z);
+                    if (dist > 6.5) {
+                        if (curSeg.length >= 2) segments.push(curSeg);
+                        curSeg = [curr];
+                    } else {
+                        curSeg.push(curr);
+                    }
+                }
+                if (curSeg.length >= 2) segments.push(curSeg);
+
+                const tubeRadius = mode === 'stick' ? 0.28 : 0.62;
+                const radialSegs = mode === 'stick' ? 8 : 12;
+
+                for (const seg of segments) {
+                    const points = seg.map((r) => new THREE.Vector3(r.x, r.y, r.z));
+                    const curve = new THREE.CatmullRomCurve3(points, false, 'centripetal', 0.5);
+                    const tubularSegs = Math.min(1800, Math.max(seg.length * 4, 16));
+                    const geo = new THREE.TubeGeometry(curve, tubularSegs, tubeRadius, radialSegs, false);
+
+                    const posCount = geo.attributes.position.count;
+                    const colors = new Float32Array(posCount * 3);
+                    const ringVerts = radialSegs + 1;
+                    const tmpColor = new THREE.Color();
+
+                    for (let step = 0; step <= tubularSegs; step++) {
+                        const f = (step / tubularSegs) * (seg.length - 1);
+                        const i0 = Math.floor(f);
+                        const i1 = Math.min(seg.length - 1, i0 + 1);
+                        const frac = f - i0;
+                        tmpColor.copy(seg[i0].color).lerp(seg[i1].color, frac);
+
+                        for (let rv = 0; rv < ringVerts; rv++) {
+                            const vIdx = step * ringVerts + rv;
+                            if (vIdx < posCount) {
+                                colors[vIdx * 3] = tmpColor.r;
+                                colors[vIdx * 3 + 1] = tmpColor.g;
+                                colors[vIdx * 3 + 2] = tmpColor.b;
+                            }
+                        }
+                    }
+
+                    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+                    this.disposableGeometries.push(geo);
+
+                    const mesh = new THREE.Mesh(geo, tubeMat);
+                    this.moleculeGroup.add(mesh);
+                }
+            }
+
+            // 2. InstancedMesh for C-alpha spheres (visible in stick & space-filling; pick target in ribbon)
+            const showSpheres = mode === 'stick' || mode === 'space-filling';
+            const sphereRadius = mode === 'space-filling' ? 1.85 : (mode === 'stick' ? 0.56 : 1.05);
+            const inst = new THREE.InstancedMesh(
+                this.sphereGeo,
+                showSpheres ? sphereMat : invisiblePickMat,
+                total
+            );
+
+            for (let i = 0; i < total; i++) {
+                const r = enriched[i];
+                dummy.position.set(r.x, r.y, r.z);
+                dummy.scale.setScalar(sphereRadius);
+                dummy.updateMatrix();
+                inst.setMatrixAt(i, dummy.matrix);
+                if (showSpheres) {
+                    inst.setColorAt(i, r.color);
+                }
+            }
+            inst.instanceMatrix.needsUpdate = true;
+            if (showSpheres && inst.instanceColor) inst.instanceColor.needsUpdate = true;
+            inst.userData = { residues: enriched };
+
+            this.moleculeGroup.add(inst);
+            this.proteinPickMeshes.push(inst);
+
+            // 3. Landmark labels (N-term, C-term, and periodic residue indices)
+            if (this.labelsContainer) {
+                const stride = Math.max(15, Math.floor(total / 16));
+                for (let i = 0; i < total; i++) {
+                    const isLandmark = i === 0 || i === total - 1 || i % stride === 0;
+                    if (!isLandmark) continue;
+                    const r = enriched[i];
+                    const el = document.createElement('div');
+                    el.className = 'atom-label';
+                    if (i === 0) el.textContent = `N·${r.aa}${r.resSeq}`;
+                    else if (i === total - 1) el.textContent = `C·${r.aa}${r.resSeq}`;
+                    else el.textContent = `${r.aa}${r.resSeq}`;
+                    this.labelsContainer.appendChild(el);
+                    this.labelEntries.push({
+                        el,
+                        atomIndex: i,
+                        isHydrogen: false,
+                        worldPos: new THREE.Vector3(r.x, r.y, r.z),
+                        radius: 1.0,
+                    });
+                }
+            }
+        }
+
+        // Hover highlight marker sphere for protein residues
+        const markerMat = new THREE.MeshBasicMaterial({
+            color: 0x38bdf8,
+            transparent: true,
+            opacity: 0.55,
+        });
+        this.disposableMaterials.push(markerMat);
+        this.proteinHoverMarker = new THREE.Mesh(this.sphereGeo, markerMat);
+        this.proteinHoverMarker.scale.setScalar(mode === 'space-filling' ? 2.1 : 1.15);
+        this.proteinHoverMarker.visible = false;
+        this.moleculeGroup.add(this.proteinHoverMarker);
+
+        this._applyVisibility();
+    }
+
+    frameProtein(animate = true) {
+        const chains = this.proteinData?.structure?.chains;
+        if (!chains || chains.length === 0) return;
+
+        const box = new THREE.Box3();
+        for (const ch of chains) {
+            for (const r of ch.residues) {
+                box.expandByPoint(new THREE.Vector3(r.x, r.y, r.z));
+            }
+        }
+        const center = new THREE.Vector3();
+        box.getCenter(center);
+        const sphere = new THREE.Sphere();
+        box.getBoundingSphere(sphere);
+
+        const radius = Math.max(sphere.radius + 3.0, 8.0);
+        this.controls.maxDistance = Math.max(120, radius * 6);
+        this.camera.far = Math.max(600, radius * 12);
+        this.camera.updateProjectionMatrix();
+
+        const fovRad = (this.camera.fov * Math.PI) / 180;
+        const aspect = this.camera.aspect || 1;
+        const vDist = radius / Math.sin(fovRad / 2);
+        const hFov = 2 * Math.atan(Math.tan(fovRad / 2) * aspect);
+        const hDist = radius / Math.sin(hFov / 2);
+        const dist = Math.max(vDist, hDist) * 1.12;
+
+        const targetPos = new THREE.Vector3(
+            center.x + dist * 0.16,
+            center.y + dist * 0.14,
+            center.z + dist * 0.97
+        );
+
+        this.defaultCameraPos.copy(targetPos);
+        this.defaultTarget.copy(center);
+
+        if (animate) {
+            this.cameraTransition = {
+                startPos: this.camera.position.clone(),
+                endPos: targetPos,
+                startTarget: this.controls.target.clone(),
+                endTarget: center,
+                progress: 0,
+            };
+        } else {
+            this.camera.position.copy(targetPos);
+            this.controls.target.copy(center);
+            this.controls.update();
+        }
+    }
+
+    _applyVisibility() {
+        for (const mesh of this.atomMeshes) {
+            mesh.visible = this.showHydrogens || !mesh.userData.isHydrogen;
+        }
+        for (const entry of this.bondEntries) {
+            entry.group.visible = this.showHydrogens || !entry.isHydrogenBond;
+        }
+        for (const lbl of this.labelEntries) {
+            const visible = this.showLabels && (this.showHydrogens || !lbl.isHydrogen);
+            lbl.el.style.display = visible ? 'flex' : 'none';
+        }
+    }
+
+    /**
+     * Smoothly positions camera to frame the entire molecule with comfortable padding.
+     */
+    frameMolecule(animate = true) {
+        if (!this.molecule || this.molecule.atoms.length === 0) return;
+
+        const box = new THREE.Box3();
+        for (const atom of this.molecule.atoms) {
+            const p = new THREE.Vector3(atom.position.x, atom.position.y, atom.position.z);
+            box.expandByPoint(p);
+        }
+
+        const center = new THREE.Vector3();
+        box.getCenter(center);
+        const sphere = new THREE.Sphere();
+        box.getBoundingSphere(sphere);
+
+        const radius = Math.max(sphere.radius + 1.1, 2.2);
+        const fovRad = (this.camera.fov * Math.PI) / 180;
+        const aspect = this.camera.aspect || 1;
+        const vDist = radius / Math.sin(fovRad / 2);
+        const hFov = 2 * Math.atan(Math.tan(fovRad / 2) * aspect);
+        const hDist = radius / Math.sin(hFov / 2);
+        const dist = Math.max(vDist, hDist) * 1.18;
+
+        // Slight scenic tilt so 3D depth is immediately readable
+        const targetPos = new THREE.Vector3(
+            center.x + dist * 0.14,
+            center.y + dist * 0.16,
+            center.z + dist * 0.98
+        );
+
+        this.defaultCameraPos.copy(targetPos);
+        this.defaultTarget.copy(center);
+
+        if (animate) {
+            this.cameraTransition = {
+                startPos: this.camera.position.clone(),
+                endPos: targetPos,
+                startTarget: this.controls.target.clone(),
+                endTarget: center,
+                progress: 0,
+            };
+        } else {
+            this.camera.position.copy(targetPos);
+            this.controls.target.copy(center);
+            this.controls.update();
+        }
+    }
+
+    _updateLabels() {
+        if (!this.showLabels || this.labelEntries.length === 0) return;
+
+        const width = this.canvas.clientWidth;
+        const height = this.canvas.clientHeight;
+        const temp = new THREE.Vector3();
+
+        for (const lbl of this.labelEntries) {
+            if (!this.showHydrogens && lbl.isHydrogen) continue;
+            temp.copy(lbl.worldPos);
+            // Offset slightly toward camera so label floats cleanly in front of atom
+            const toCam = new THREE.Vector3().subVectors(this.camera.position, temp).normalize();
+            temp.addScaledVector(toCam, lbl.radius * 0.85);
+            temp.project(this.camera);
+
+            if (temp.z > 1) {
+                lbl.el.style.opacity = '0';
+                continue;
+            }
+
+            const x = (temp.x * 0.5 + 0.5) * width;
+            const y = (-temp.y * 0.5 + 0.5) * height;
+            lbl.el.style.opacity = '1';
+            lbl.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+        }
+    }
+
+    _handleResize() {
+        const parent = this.canvas.parentElement;
+        const width = parent ? parent.clientWidth : window.innerWidth;
+        const height = parent ? parent.clientHeight : window.innerHeight;
+        if (width === 0 || height === 0) return;
+
+        this.camera.aspect = width / height;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(width, height, false);
+    }
+
+    _startLoop() {
+        const tick = () => {
+            this._rafId = requestAnimationFrame(tick);
+
+            if (this.cameraTransition) {
+                this.cameraTransition.progress = Math.min(1, this.cameraTransition.progress + 0.065);
+                const t = 1 - Math.pow(1 - this.cameraTransition.progress, 3); // easeOutCubic
+                this.camera.position.lerpVectors(this.cameraTransition.startPos, this.cameraTransition.endPos, t);
+                this.controls.target.lerpVectors(this.cameraTransition.startTarget, this.cameraTransition.endTarget, t);
+                if (this.cameraTransition.progress >= 1) {
+                    this.cameraTransition = null;
+                }
+            }
+
+            this.controls.update();
+            this.renderer.render(this.scene, this.camera);
+            this._updateLabels();
+        };
+        tick();
+    }
+
+    dispose() {
+        cancelAnimationFrame(this._rafId);
+        this._resizeObserver?.disconnect();
+        this.controls.dispose();
+        this.renderer.dispose();
+    }
+}

@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title><%= title %></title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/css/style.css">
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+    }
+    </script>
+</head>
+<body>
+    <main class="viewport">
+        <canvas id="mainCanvas"></canvas>
+        <div id="labelsOverlay" class="labels-overlay" aria-hidden="true"></div>
+
+        <!-- Top Navigation & SMILES Input -->
+        <header class="top-bar">
+            <div class="top-row">
+                <div class="brand glass-panel">
+                    <div class="brand-icon" aria-hidden="true">3D</div>
+                    <div class="brand-text">
+                        <h1>Phetamine</h1>
+                        <span>IUPAC 3D Molecular Studio</span>
+                    </div>
+                </div>
+
+                <form id="searchForm" class="smiles-form glass-panel" autocomplete="off">
+                    <span class="smiles-badge">IUPAC</span>
+                    <input
+                        id="iupacInput"
+                        class="smiles-input"
+                        type="text"
+                        spellcheck="false"
+                        placeholder="กรอกชื่อ IUPAC เช่น 2-acetoxybenzoic acid, propan-2-ol, 1-phenylpropan-2-amine"
+                        aria-label="IUPAC chemical name"
+                    />
+                    <button id="searchSubmitBtn" type="submit" class="btn-primary">
+                        <span>สร้างโมเลกุล</span>
+                    </button>
+                </form>
+            </div>
+
+            <div id="errorBanner" class="error-banner" role="alert">
+                <span id="errorText"></span>
+            </div>
+
+            <nav class="history-strip" aria-label="ประวัติการค้นหา">
+                <span class="history-label">ประวัติ:</span>
+                <div id="historyContainer" class="history-list">
+                    <% if (!historyItems || historyItems.length === 0) { %>
+                        <span class="history-empty">ยังไม่มีประวัติการค้นหา — ลองกรอกชื่อ IUPAC ด้านบนแล้วกดสร้างโมเลกุล</span>
+                    <% } else { %>
+                        <% historyItems.forEach((item, idx) => { %>
+                            <% const displayTitle = item.iupacName || item.name || item.smiles; %>
+                            <div class="history-pill<%= idx === 0 ? ' active' : '' %>" data-id="<%= item.id %>" data-smiles="<%= item.smiles %>" title="<%= displayTitle + ' · ' + item.smiles %>">
+                                <button type="button" class="history-pill-main">
+                                    <span><%= displayTitle %></span>
+                                    <% if (item.formula) { %>
+                                        <span class="pill-sub"><%= item.formula %></span>
+                                    <% } %>
+                                </button>
+                                <button type="button" class="history-pill-del" title="ลบออกจากประวัติ" aria-label="ลบ <%= displayTitle %> ออกจากประวัติ">×</button>
+                            </div>
+                        <% }); %>
+                    <% } %>
+                </div>
+                <button id="clearHistoryBtn" class="history-clear-btn" type="button" title="ล้างประวัติทั้งหมด" style="<%= historyItems && historyItems.length > 0 ? '' : 'display: none;' %>">
+                    ล้างทั้งหมด
+                </button>
+            </nav>
+        </header>
+
+        <!-- Molecular Information Panel -->
+        <aside class="info-card glass-panel" aria-label="ข้อมูลโมเลกุล">
+            <div class="info-header">
+                <div class="mol-name-row">
+                    <span id="molTitle" class="mol-title">—</span>
+                    <span id="molCategory" class="mol-category" style="display: none;"></span>
+                </div>
+                <div id="molFormula" class="mol-formula">—</div>
+                <div id="molSmilesDisplay" class="mol-smiles-display"></div>
+            </div>
+
+            <div class="stats-grid">
+                <div class="stat-box">
+                    <span class="stat-label">มวลโมเลกุล</span>
+                    <span id="statWeight" class="stat-value">—</span><span class="stat-unit">g/mol</span>
+                </div>
+                <div class="stat-box">
+                    <span class="stat-label">จำนวนอะตอม</span>
+                    <span id="statAtoms" class="stat-value">—</span>
+                </div>
+                <div class="stat-box">
+                    <span class="stat-label">พันธะเคมี</span>
+                    <span id="statBonds" class="stat-value">—</span>
+                </div>
+                <div class="stat-box">
+                    <span class="stat-label">วงแหวน / ประจุ</span>
+                    <span id="statRings" class="stat-value">—</span>
+                </div>
+            </div>
+
+            <div class="legend-section">
+                <span class="legend-title">องค์ประกอบธาตุ (CPK)</span>
+                <div id="legendList" class="legend-list"></div>
+            </div>
+        </aside>
+
+        <!-- Right Receptor Affinity Panel -->
+        <aside id="receptorPanel" class="receptor-panel glass-panel" aria-label="Receptor Affinity Profile">
+            <div class="receptor-header">
+                <div class="receptor-title-group">
+                    <span class="receptor-title">Receptor Affinity</span>
+                    <span id="receptorMatchBadge" class="receptor-count-badge">0/10</span>
+                </div>
+                <div class="receptor-actions">
+                    <button id="refreshReceptorsBtn" class="icon-btn" type="button" title="อัปเดตข้อมูลจาก ChEMBL ใหม่">↻</button>
+                    <button id="toggleReceptorPanelBtn" class="icon-btn" type="button" title="ย่อ/ขยายแผง Receptor">−</button>
+                </div>
+            </div>
+
+            <div id="receptorBody" class="receptor-body">
+                <div id="receptorMetaBar" class="receptor-meta-bar">
+                    <span id="receptorSourceText" class="receptor-source">ChEMBL · Human</span>
+                    <a id="receptorChemblLink" class="receptor-link" href="#" target="_blank" rel="noopener noreferrer" style="display: none;"></a>
+                </div>
+
+                <div id="receptorStatus" class="receptor-status" style="display: none;"></div>
+                <div id="receptorList" class="receptor-list"></div>
+
+                <div class="receptor-footer">
+                    <span>Ki / IC50 ต่ำ = จับแรง</span>
+                    <span>pChEMBL สูง = จับแรง</span>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Subtle Controls Hint -->
+        <div class="controls-hint glass-panel">
+            ลากซ้าย: หมุน · เลื่อนล้อเมาส์: ซูม · ลากขวา: แพน
+        </div>
+
+        <!-- Bottom Control Dock -->
+        <section class="control-dock glass-panel" aria-label="แผงควบคุมการแสดงผล">
+            <button id="toggleHydrogenBtn" class="dock-btn active" type="button" title="แสดงหรือซ่อนอะตอมไฮโดรเจน">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="9"></circle>
+                    <path d="M9 8v8M15 8v8M9 12h6"></path>
+                </svg>
+                <span>ไฮโดรเจน (H)</span>
+            </button>
+
+            <button id="toggleLabelsBtn" class="dock-btn" type="button" title="แสดงหรือซ่อนป้ายชื่อธาตุบนอะตอม">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 7V4h16v3M9 20h6M12 4v16"></path>
+                </svg>
+                <span>ป้ายชื่ออะตอม</span>
+            </button>
+
+            <button id="toggleRotateBtn" class="dock-btn" type="button" title="เปิดหรือปิดการหมุนอัตโนมัติ">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"></path>
+                    <path d="M21 3v5h-5"></path>
+                </svg>
+                <span>หมุนอัตโนมัติ</span>
+            </button>
+
+            <span class="dock-divider"></span>
+
+            <div class="mode-group" role="group" aria-label="รูปแบบโมเดล 3 มิติ">
+                <button class="mode-btn active" data-mode="ball-and-stick" type="button">Ball &amp; Stick</button>
+                <button class="mode-btn" data-mode="space-filling" type="button">Space-Fill</button>
+                <button class="mode-btn" data-mode="stick" type="button">Stick</button>
+            </div>
+
+            <span class="dock-divider"></span>
+
+            <button id="resetCameraBtn" class="dock-btn" type="button" title="รีเซ็ตมุมกล้อง">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 12a9 9 0 1 0 3-6.7L3 8"></path>
+                    <path d="M3 3v5h5"></path>
+                </svg>
+                <span>รีเซ็ตกล้อง</span>
+            </button>
+        </section>
+
+        <!-- Hover Atom Tooltip -->
+        <div id="atomTooltip" class="atom-tooltip glass-panel" role="status" aria-live="polite">
+            <div class="tooltip-head">
+                <div id="tooltipSymbol" class="tooltip-symbol">C</div>
+                <div>
+                    <div id="tooltipName" class="tooltip-name">Carbon</div>
+                    <div id="tooltipSub" class="tooltip-sub">คาร์บอน · อะตอม #1</div>
+                </div>
+            </div>
+            <div id="tooltipMeta" class="tooltip-meta"></div>
+        </div>
+    </main>
+
+    <script id="initialHistoryData" type="application/json"><%- initialHistoryJson %></script>
+    <script type="module" src="/js/main.js"></script>
+</body>
+</html>

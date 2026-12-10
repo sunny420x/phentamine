@@ -1,0 +1,674 @@
+/**
+ * main.js
+ * IUPAC -> SMILES search workflow connected to Express (/api/resolve & /api/history),
+ * 3D conformer generator, and Three.js renderer.
+ */
+
+import {
+    SAMPLE_MOLECULES,
+    computeMoleculeInfo,
+    getElementData,
+    formatCharge,
+    hexToCss,
+} from './chemistry.js';
+import { parseSMILES } from './smilesParser.js';
+import { generate3DCoordinates } from './layout3d.js';
+import { MoleculeRenderer3D } from './renderer3d.js';
+
+// DOM Elements
+const canvas = document.getElementById('mainCanvas');
+const labelsOverlay = document.getElementById('labelsOverlay');
+const searchForm = document.getElementById('searchForm');
+const iupacInput = document.getElementById('iupacInput');
+const searchSubmitBtn = document.getElementById('searchSubmitBtn');
+const errorBanner = document.getElementById('errorBanner');
+const errorText = document.getElementById('errorText');
+const historyContainer = document.getElementById('historyContainer');
+const clearHistoryBtn = document.getElementById('clearHistoryBtn');
+
+const molTitle = document.getElementById('molTitle');
+const molCategory = document.getElementById('molCategory');
+const molFormula = document.getElementById('molFormula');
+const molSmilesDisplay = document.getElementById('molSmilesDisplay');
+const statWeight = document.getElementById('statWeight');
+const statAtoms = document.getElementById('statAtoms');
+const statBonds = document.getElementById('statBonds');
+const statRings = document.getElementById('statRings');
+const legendList = document.getElementById('legendList');
+
+const toggleHydrogenBtn = document.getElementById('toggleHydrogenBtn');
+const toggleLabelsBtn = document.getElementById('toggleLabelsBtn');
+const toggleRotateBtn = document.getElementById('toggleRotateBtn');
+const resetCameraBtn = document.getElementById('resetCameraBtn');
+const modeButtons = document.querySelectorAll('.mode-btn');
+
+const atomTooltip = document.getElementById('atomTooltip');
+const tooltipSymbol = document.getElementById('tooltipSymbol');
+const tooltipName = document.getElementById('tooltipName');
+const tooltipSub = document.getElementById('tooltipSub');
+const tooltipMeta = document.getElementById('tooltipMeta');
+
+// Receptor Affinity Panel elements
+const receptorPanel = document.getElementById('receptorPanel');
+const receptorMatchBadge = document.getElementById('receptorMatchBadge');
+const refreshReceptorsBtn = document.getElementById('refreshReceptorsBtn');
+const toggleReceptorPanelBtn = document.getElementById('toggleReceptorPanelBtn');
+const receptorSourceText = document.getElementById('receptorSourceText');
+const receptorChemblLink = document.getElementById('receptorChemblLink');
+const receptorStatus = document.getElementById('receptorStatus');
+const receptorList = document.getElementById('receptorList');
+
+// Default showcase molecule when history is empty
+const DEFAULT_STARTER = {
+    smiles: 'Cn1cnc2c1c(=O)n(C)c(=O)n2C',
+    iupacName: '1,3,7-trimethylpurine-2,6-dione',
+    name: 'Caffeine',
+    source: 'ตัวอย่างเริ่มต้น',
+};
+
+// State
+let showHydrogens = true;
+let showLabels = false;
+let autoRotate = false;
+let activeSmiles = null;
+let historyItems = [];
+let historyApiAvailable = true;
+let isResolving = false;
+let receptorAbortController = null;
+
+// Initialize 3D Renderer
+const renderer = new MoleculeRenderer3D(canvas, labelsOverlay, handleAtomHover);
+
+function showError(message) {
+    errorText.textContent = message;
+    errorBanner.classList.add('visible');
+}
+
+function clearError() {
+    errorBanner.classList.remove('visible');
+    errorText.textContent = '';
+}
+
+function setLoadingState(loading) {
+    isResolving = loading;
+    searchSubmitBtn.disabled = loading;
+    searchSubmitBtn.innerHTML = loading ? '<span>กำลังแปลง...</span>' : '<span>สร้างโมเลกุล</span>';
+}
+
+function handleAtomHover(atom, clientX, clientY) {
+    if (!atom) {
+        atomTooltip.classList.remove('visible');
+        return;
+    }
+
+    const el = getElementData(atom.element);
+    const chargeStr = formatCharge(atom.charge);
+    tooltipSymbol.textContent = `${atom.element}${chargeStr}`;
+    tooltipSymbol.style.backgroundColor = hexToCss(el.color);
+    tooltipSymbol.style.color = atom.element === 'H' ? '#0f172a' : '#ffffff';
+
+    tooltipName.textContent = `${el.name} (${el.symbol})`;
+    tooltipSub.textContent = `${el.nameTh} · อะตอม #${atom.id + 1}`;
+
+    const hybMap = { sp: 'sp (เส้นตรง)', sp2: 'sp² (แบนราบ)', sp3: 'sp³ (ทรงสี่หน้า)', s: '1s (ไฮโดรเจน)' };
+    const hybLabel = hybMap[atom.hybridization] || atom.hybridization;
+    const p = atom.position;
+
+    tooltipMeta.innerHTML = `
+        <div>ไฮบริไดเซชัน: ${hybLabel}</div>
+        <div>มวลอะตอม: ${el.mass.toFixed(3)} u${atom.charge ? ` · ประจุ: ${atom.charge > 0 ? '+' : ''}${atom.charge}` : ''}</div>
+        <div>พิกัด: (${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)}) Å</div>
+    `;
+
+    const offset = 16;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    let left = clientX + offset;
+    let top = clientY + offset;
+    if (left + 210 > vw) left = clientX - 210;
+    if (top + 115 > vh) top = clientY - 115;
+
+    atomTooltip.style.left = `${left}px`;
+    atomTooltip.style.top = `${top}px`;
+    atomTooltip.classList.add('visible');
+}
+
+function updateInfoPanel(molecule, info, { iupacName = null, name = null, source = null } = {}) {
+    const knownMeta = SAMPLE_MOLECULES.find((s) => s.smiles === molecule.smiles) || null;
+    const displayTitle = iupacName || name || (knownMeta ? `${knownMeta.name} (${knownMeta.nameTh})` : 'โมเลกุล 3 มิติ');
+
+    molTitle.textContent = displayTitle;
+    const badgeText = source || (knownMeta ? knownMeta.category : null);
+    if (badgeText) {
+        molCategory.textContent = badgeText;
+        molCategory.style.display = 'inline-block';
+    } else {
+        molCategory.style.display = 'none';
+    }
+
+    molFormula.textContent = info.formulaPretty;
+    molSmilesDisplay.textContent = `SMILES: ${molecule.smiles}`;
+
+    statWeight.textContent = info.molecularWeight.toFixed(2);
+    statAtoms.textContent = `${info.totalAtoms} (${info.heavyAtomCount}+${info.hydrogenCount}H)`;
+    statBonds.textContent = `${info.totalBonds}`;
+    const chargeText = info.netCharge === 0 ? '0' : `${info.netCharge > 0 ? '+' : ''}${info.netCharge}`;
+    statRings.textContent = `${info.ringCount} / ${chargeText}`;
+
+    legendList.innerHTML = '';
+    for (const item of info.elementsLegend) {
+        const chip = document.createElement('div');
+        chip.className = 'legend-chip';
+        chip.title = `${item.name} (${item.nameTh})`;
+        chip.innerHTML = `
+            <span class="legend-dot" style="background:${item.color}"></span>
+            <span class="legend-symbol">${item.symbol}</span>
+            <span class="legend-count">×${item.count}</span>
+        `;
+        legendList.appendChild(chip);
+    }
+}
+
+// --- Express / SQLite API Helpers ---
+
+async function resolveIUPAC(query) {
+    const res = await fetch('/api/resolve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(data.error || `ไม่สามารถแปลงชื่อ IUPAC "${query}" ได้`);
+    }
+    return data; // { query, iupacName, smiles, source }
+}
+
+async function fetchHistory() {
+    try {
+        const res = await fetch('/api/history?limit=40', { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        historyApiAvailable = true;
+        historyItems = Array.isArray(data.items) ? data.items : [];
+    } catch (err) {
+        historyApiAvailable = false;
+        historyItems = [];
+        console.warn('History API unavailable:', err);
+    }
+    renderHistoryPills();
+}
+
+async function saveSearchToHistory({ smiles, iupacName, name, info }) {
+    try {
+        const payload = {
+            smiles,
+            iupacName: iupacName || null,
+            name: name || null,
+            formula: info.formulaPretty,
+            molecularWeight: Number(info.molecularWeight.toFixed(2)),
+        };
+        const res = await fetch('/api/history', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        historyApiAvailable = true;
+        if (data.item) {
+            historyItems = [
+                data.item,
+                ...historyItems.filter((it) => it.id !== data.item.id && it.smiles !== data.item.smiles),
+            ];
+            renderHistoryPills();
+        }
+    } catch (err) {
+        historyApiAvailable = false;
+        console.warn('Failed to save history to SQLite:', err);
+        renderHistoryPills();
+    }
+}
+
+async function deleteHistoryById(id) {
+    try {
+        const res = await fetch(`/api/history/${encodeURIComponent(id)}`, {
+            method: 'DELETE',
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        historyItems = historyItems.filter((it) => it.id !== id);
+        renderHistoryPills();
+    } catch {
+        showError('ไม่สามารถลบรายการประวัติได้');
+    }
+}
+
+async function clearAllHistory() {
+    try {
+        const res = await fetch('/api/history', { method: 'DELETE' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        historyItems = [];
+        renderHistoryPills();
+    } catch {
+        showError('ไม่สามารถล้างประวัติการค้นหาได้');
+    }
+}
+
+// --- Receptor Affinity Panel Helpers ---
+
+function formatAffinityValue(nm, relation = '=', type = 'Ki') {
+    if (nm === null || nm === undefined || !Number.isFinite(nm)) return 'ไม่มีข้อมูล';
+    const relPrefix = relation === '>' || relation === '>=' ? '> ' : '';
+    if (nm >= 1000) {
+        const uM = nm / 1000;
+        return `${type} ${relPrefix}${uM >= 100 ? Math.round(uM) : uM.toFixed(1)} µM`;
+    }
+    return `${type} ${relPrefix}${nm < 10 ? nm.toFixed(2) : nm.toFixed(1)} nM`;
+}
+
+function formatSubtypeValue(st) {
+    const rel = st.relation === '>' ? '>' : '';
+    if (st.medianNm >= 1000) {
+        const uM = st.medianNm / 1000;
+        return `${st.name}: ${rel}${uM >= 100 ? Math.round(uM) : uM.toFixed(1)}µM`;
+    }
+    return `${st.name}: ${rel}${st.medianNm < 10 ? st.medianNm.toFixed(1) : Math.round(st.medianNm)}nM`;
+}
+
+function setReceptorStatus(message, { isError = false, showRetry = false } = {}) {
+    if (!message) {
+        receptorStatus.style.display = 'none';
+        receptorStatus.innerHTML = '';
+        receptorStatus.classList.remove('error');
+        return;
+    }
+    receptorStatus.style.display = 'block';
+    receptorStatus.classList.toggle('error', isError);
+    receptorStatus.innerHTML = '';
+
+    const wrap = document.createElement('div');
+    wrap.className = 'receptor-status-row';
+    const text = document.createElement('span');
+    text.textContent = message;
+    wrap.appendChild(text);
+
+    if (showRetry) {
+        const retryBtn = document.createElement('button');
+        retryBtn.type = 'button';
+        retryBtn.className = 'receptor-retry-btn';
+        retryBtn.textContent = 'ลองใหม่';
+        retryBtn.addEventListener('click', () => {
+            if (activeSmiles) loadReceptorAffinity(activeSmiles, { forceRefresh: true });
+        });
+        wrap.appendChild(retryBtn);
+    }
+
+    receptorStatus.appendChild(wrap);
+}
+
+function renderReceptorRows(receptors = []) {
+    receptorList.innerHTML = '';
+
+    for (const r of receptors) {
+        const row = document.createElement('div');
+        row.className = `receptor-row${r.hasData ? '' : ' no-data'}`;
+
+        const top = document.createElement('div');
+        top.className = 'receptor-row-top';
+
+        const nameWrap = document.createElement('div');
+        nameWrap.className = 'receptor-name-wrap';
+        const nameEl = document.createElement('span');
+        nameEl.className = 'receptor-name';
+        nameEl.textContent = r.label;
+        const famEl = document.createElement('span');
+        famEl.className = 'receptor-family';
+        famEl.textContent = r.family;
+        nameWrap.appendChild(nameEl);
+        nameWrap.appendChild(famEl);
+
+        const badge = document.createElement('span');
+        badge.className = `receptor-value-badge tier-${r.potency?.tier || 'none'}`;
+        badge.textContent = r.hasData
+            ? formatAffinityValue(r.medianNm, r.relation, r.primaryType)
+            : 'ไม่มีข้อมูล';
+
+        top.appendChild(nameWrap);
+        top.appendChild(badge);
+        row.appendChild(top);
+
+        // Progress bar
+        const track = document.createElement('div');
+        track.className = 'receptor-bar-track';
+        const fill = document.createElement('div');
+        fill.className = `receptor-bar-fill tier-${r.potency?.tier || 'none'}`;
+        fill.style.width = `${r.potency?.barPercent || 0}%`;
+        track.appendChild(fill);
+        row.appendChild(track);
+
+        if (r.hasData) {
+            const meta = document.createElement('div');
+            meta.className = 'receptor-row-meta';
+            const leftMeta = document.createElement('span');
+            leftMeta.textContent = r.pChEMBL != null
+                ? `pChEMBL ${r.pChEMBL.toFixed(2)} · ${r.potency.labelTh}`
+                : r.potency.labelTh;
+            const rightMeta = document.createElement('span');
+            rightMeta.textContent = `n=${r.measurementCount}`;
+            meta.appendChild(leftMeta);
+            meta.appendChild(rightMeta);
+            row.appendChild(meta);
+
+            // Show subtype breakdown when multiple subtypes exist or subtype label adds detail
+            const showSubtypes = r.subtypes && (
+                r.subtypes.length > 1 ||
+                (r.subtypes.length === 1 && r.subtypes[0].name !== r.shortLabel)
+            );
+            if (showSubtypes) {
+                const subWrap = document.createElement('div');
+                subWrap.className = 'receptor-subtypes';
+                for (const st of r.subtypes) {
+                    const chip = document.createElement('span');
+                    chip.className = 'subtype-chip';
+                    chip.title = `${st.name} (${st.type}, n=${st.count})`;
+                    chip.textContent = formatSubtypeValue(st);
+                    subWrap.appendChild(chip);
+                }
+                row.appendChild(subWrap);
+            }
+        }
+
+        receptorList.appendChild(row);
+    }
+}
+
+async function loadReceptorAffinity(smiles, { forceRefresh = false } = {}) {
+    if (!smiles) return;
+
+    if (receptorAbortController) {
+        receptorAbortController.abort();
+    }
+    receptorAbortController = new AbortController();
+    const { signal } = receptorAbortController;
+
+    refreshReceptorsBtn.disabled = true;
+    receptorMatchBadge.textContent = '...';
+    receptorChemblLink.style.display = 'none';
+    receptorSourceText.textContent = 'กำลังค้นหา PubChem / ChEMBL...';
+    setReceptorStatus('กำลังดึงข้อมูล Receptor Affinity จาก ChEMBL (Homo sapiens)...');
+
+    try {
+        const qs = new URLSearchParams({ smiles });
+        if (forceRefresh) qs.set('refresh', '1');
+
+        const res = await fetch(`/api/receptors?${qs.toString()}`, {
+            cache: 'no-store',
+            signal,
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+        }
+
+        const totalPanels = (data.receptors || []).length || 10;
+        const matched = data.matchedCount || 0;
+        receptorMatchBadge.textContent = `${matched}/${totalPanels}`;
+
+        if (data.chemblId && data.chemblUrl) {
+            receptorChemblLink.textContent = data.chemblId;
+            receptorChemblLink.href = data.chemblUrl;
+            receptorChemblLink.style.display = 'inline';
+        } else {
+            receptorChemblLink.style.display = 'none';
+        }
+
+        receptorSourceText.textContent = data.cached
+            ? 'ChEMBL · SQLite Cache'
+            : (data.source || 'ChEMBL · Human');
+
+        renderReceptorRows(data.receptors || []);
+
+        if (data.status === 'offline') {
+            setReceptorStatus(data.error || 'ไม่สามารถเชื่อมต่อ ChEMBL ได้', { isError: true, showRetry: true });
+        } else if (data.status === 'not_found') {
+            setReceptorStatus('ไม่พบโมเลกุลนี้ในฐานข้อมูล ChEMBL (อาจเป็นสารใหม่หรือยังไม่มีข้อมูลเชิงทดลอง)');
+        } else if (data.status === 'no_receptor_data') {
+            setReceptorStatus('พบโมเลกุลใน ChEMBL แต่ยังไม่มีรายงานค่า Affinity บนทั้ง 10 กลุ่ม Receptor นี้');
+        } else {
+            setReceptorStatus(null);
+        }
+    } catch (err) {
+        if (err.name === 'AbortError') return;
+        receptorMatchBadge.textContent = '0/10';
+        receptorSourceText.textContent = 'เชื่อมต่อไม่สำเร็จ';
+        setReceptorStatus('ไม่สามารถโหลดข้อมูล Receptor Affinity ได้', { isError: true, showRetry: true });
+    } finally {
+        refreshReceptorsBtn.disabled = false;
+    }
+}
+
+function renderHistoryPills() {
+    historyContainer.innerHTML = '';
+
+    if (!historyApiAvailable) {
+        clearHistoryBtn.style.display = 'none';
+        const hint = document.createElement('span');
+        hint.className = 'history-empty';
+        hint.textContent = 'ไม่พบเซิร์ฟเวอร์ Express/SQLite (รัน npm start เพื่อเปิดใช้งานประวัติ)';
+        historyContainer.appendChild(hint);
+        return;
+    }
+
+    if (historyItems.length === 0) {
+        clearHistoryBtn.style.display = 'none';
+        const empty = document.createElement('span');
+        empty.className = 'history-empty';
+        empty.textContent = 'ยังไม่มีประวัติการค้นหา — ลองกรอกชื่อ IUPAC ด้านบนแล้วกดสร้างโมเลกุล';
+        historyContainer.appendChild(empty);
+        return;
+    }
+
+    clearHistoryBtn.style.display = 'inline-flex';
+
+    for (const item of historyItems) {
+        const displayTitle = item.iupacName || item.name || item.smiles;
+        const pill = document.createElement('div');
+        pill.className = 'history-pill';
+        if (item.smiles === activeSmiles) {
+            pill.classList.add('active');
+        }
+        pill.title = `${displayTitle} · SMILES: ${item.smiles}${item.searchCount > 1 ? ` (ค้นหา ${item.searchCount} ครั้ง)` : ''}`;
+
+        const mainBtn = document.createElement('button');
+        mainBtn.type = 'button';
+        mainBtn.className = 'history-pill-main';
+
+        const primaryLabel = document.createElement('span');
+        primaryLabel.textContent = displayTitle;
+        mainBtn.appendChild(primaryLabel);
+
+        if (item.formula) {
+            const subLabel = document.createElement('span');
+            subLabel.className = 'pill-sub';
+            subLabel.textContent = item.formula;
+            mainBtn.appendChild(subLabel);
+        }
+
+        mainBtn.addEventListener('click', () => {
+            renderFromSmiles(item.smiles, {
+                iupacName: item.iupacName || item.name || item.smiles,
+                name: item.name,
+                source: 'SQLite History',
+                recordHistory: false,
+            });
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'history-pill-del';
+        delBtn.title = 'ลบออกจากประวัติ';
+        delBtn.setAttribute('aria-label', `ลบ ${displayTitle} ออกจากประวัติ`);
+        delBtn.textContent = '×';
+        delBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            deleteHistoryById(item.id);
+        });
+
+        pill.appendChild(mainBtn);
+        pill.appendChild(delBtn);
+        historyContainer.appendChild(pill);
+    }
+}
+
+async function renderFromSmiles(smilesStr, { iupacName = null, name = null, source = null, recordHistory = false } = {}) {
+    const parsed = parseSMILES(smilesStr);
+    const molecule3D = generate3DCoordinates(parsed);
+    const info = computeMoleculeInfo(molecule3D);
+
+    const knownMeta = SAMPLE_MOLECULES.find((s) => s.smiles === parsed.smiles) || null;
+    const finalName = name || (knownMeta ? knownMeta.name : null);
+    const finalIupac = iupacName || finalName || parsed.smiles;
+
+    activeSmiles = parsed.smiles;
+    iupacInput.value = finalIupac;
+
+    renderer.setMolecule(molecule3D, true);
+    updateInfoPanel(molecule3D, info, {
+        iupacName: finalIupac,
+        name: finalName,
+        source,
+    });
+
+    // Fetch human receptor affinity profile asynchronously (PubChem -> ChEMBL + SQLite cache)
+    loadReceptorAffinity(parsed.smiles, { forceRefresh: false });
+
+    if (recordHistory) {
+        await saveSearchToHistory({
+            smiles: parsed.smiles,
+            iupacName: finalIupac,
+            name: finalName,
+            info,
+        });
+    } else {
+        renderHistoryPills();
+    }
+}
+
+async function searchByIUPAC(rawQuery) {
+    const query = (rawQuery || '').trim();
+    if (!query) {
+        showError('กรุณากรอกชื่อ IUPAC เช่น 2-acetoxybenzoic acid หรือ propan-2-ol');
+        return;
+    }
+    if (isResolving) return;
+
+    clearError();
+    setLoadingState(true);
+    try {
+        const resolved = await resolveIUPAC(query);
+        await renderFromSmiles(resolved.smiles, {
+            iupacName: resolved.iupacName || query,
+            name: query,
+            source: resolved.source,
+            recordHistory: true,
+        });
+    } catch (err) {
+        showError(err.message || 'ไม่สามารถแปลงชื่อ IUPAC เป็นโครงสร้าง 3 มิติได้');
+    } finally {
+        setLoadingState(false);
+    }
+}
+
+// Event Listeners
+searchForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    searchByIUPAC(iupacInput.value);
+});
+
+clearHistoryBtn.addEventListener('click', () => {
+    clearAllHistory();
+});
+
+refreshReceptorsBtn.addEventListener('click', () => {
+    if (activeSmiles) {
+        loadReceptorAffinity(activeSmiles, { forceRefresh: true });
+    }
+});
+
+toggleReceptorPanelBtn.addEventListener('click', () => {
+    const collapsed = receptorPanel.classList.toggle('collapsed');
+    toggleReceptorPanelBtn.textContent = collapsed ? '+' : '−';
+});
+
+toggleHydrogenBtn.addEventListener('click', () => {
+    showHydrogens = !showHydrogens;
+    toggleHydrogenBtn.classList.toggle('active', showHydrogens);
+    renderer.setShowHydrogens(showHydrogens);
+});
+
+toggleLabelsBtn.addEventListener('click', () => {
+    showLabels = !showLabels;
+    toggleLabelsBtn.classList.toggle('active', showLabels);
+    renderer.setShowLabels(showLabels);
+});
+
+toggleRotateBtn.addEventListener('click', () => {
+    autoRotate = !autoRotate;
+    toggleRotateBtn.classList.toggle('active', autoRotate);
+    renderer.setAutoRotate(autoRotate);
+});
+
+resetCameraBtn.addEventListener('click', () => {
+    renderer.resetCamera();
+});
+
+modeButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+        const mode = btn.dataset.mode;
+        modeButtons.forEach((b) => b.classList.toggle('active', b === btn));
+        renderer.setDisplayMode(mode);
+    });
+});
+
+// Hydrate SSR history injected by EJS
+function hydrateInitialHistory() {
+    const scriptEl = document.getElementById('initialHistoryData');
+    if (!scriptEl) return false;
+    try {
+        const parsed = JSON.parse(scriptEl.textContent || '[]');
+        if (Array.isArray(parsed)) {
+            historyItems = parsed;
+            historyApiAvailable = true;
+            return true;
+        }
+    } catch (err) {
+        console.warn('Failed to parse SSR history JSON:', err);
+    }
+    return false;
+}
+
+// Boot
+async function boot() {
+    const hydrated = hydrateInitialHistory();
+    if (!hydrated) {
+        await fetchHistory();
+    }
+    if (historyItems.length > 0) {
+        const latest = historyItems[0];
+        renderFromSmiles(latest.smiles, {
+            iupacName: latest.iupacName || latest.name || latest.smiles,
+            name: latest.name,
+            source: 'SQLite History',
+            recordHistory: false,
+        });
+    } else {
+        renderFromSmiles(DEFAULT_STARTER.smiles, {
+            iupacName: DEFAULT_STARTER.iupacName,
+            name: DEFAULT_STARTER.name,
+            source: DEFAULT_STARTER.source,
+            recordHistory: false,
+        });
+    }
+}
+
+boot();
