@@ -1521,7 +1521,6 @@ html, body {
 
 .receptor-panel.collapsed {
     bottom: auto;
-    width: 250px;
     padding: 10px 14px;
 }
 
