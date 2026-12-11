@@ -390,13 +390,10 @@ function solveUnitArcChain(pStart, pEnd, k, normal) {
     const cy = midY - normal.y * apothem;
 
     const startAng = Math.atan2(pStart.y - cy, pStart.x - cx);
-    // Determine sweep direction (+1 or -1) so midpoint of arc lies on the `+normal` side of chord
-    const testMidPos = {
-        x: cx + Math.cos(startAng + totalAngle * 0.5) * radius,
-        y: cy + Math.sin(startAng + totalAngle * 0.5) * radius,
-    };
-    const dotPos = (testMidPos.x - midX) * normal.x + (testMidPos.y - midY) * normal.y;
-    const dir = dotPos >= 0 ? 1 : -1;
+    // Exact sweep direction (+1 CCW, -1 CW) so the arc travels pStart -> pEnd on the `+normal` side.
+    // Works for BOTH minor arcs (totalAngle < pi) and major arcs (totalAngle >= pi).
+    const cross = ux * normal.y - uy * normal.x;
+    const dir = cross >= 0 ? -1 : 1;
 
     for (let j = 1; j <= k; j++) {
         const ang = startAng + dir * (2 * j * alpha);
@@ -406,6 +403,45 @@ function solveUnitArcChain(pStart, pEnd, k, normal) {
         });
     }
     return pts;
+}
+
+/**
+ * Returns true if open segments (a,b) and (c,d) properly cross each other.
+ */
+function segmentsIntersect2D(a, b, c, d) {
+    const eps = 1e-6;
+    const orient = (p, q, r) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    const o1 = orient(a, b, c);
+    const o2 = orient(a, b, d);
+    const o3 = orient(c, d, a);
+    const o4 = orient(c, d, b);
+    return (
+        ((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps)) &&
+        ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))
+    );
+}
+
+/**
+ * Counts how many candidate edges cross already-placed bonds in `placedMap`.
+ * Each item in `candEdges` is `{ aId, bId, pa, pb }`.
+ */
+function countCandidateCrossings(candEdges, placedMap, heavyAdj) {
+    let crossings = 0;
+    for (const [u, pu] of placedMap.entries()) {
+        for (const nb of heavyAdj[u]) {
+            const v = nb.to;
+            if (u >= v) continue;
+            const pv = placedMap.get(v);
+            if (!pv) continue;
+            for (const ce of candEdges) {
+                if (ce.aId === u || ce.aId === v || ce.bId === u || ce.bId === v) continue;
+                if (segmentsIntersect2D(ce.pa, ce.pb, pu, pv)) {
+                    crossings++;
+                }
+            }
+        }
+    }
+    return crossings;
 }
 
 /**
@@ -530,6 +566,7 @@ function layoutRingSystem2D(systemRingIndices, heavyRings, heavyAdj) {
 
                 const candMap = [];
                 const candPts = [];
+                const candLookup = new Map([[u, pu], [v, pv]]);
                 for (let k = 0; k < n; k++) {
                     const idx = (i0 + k) % n;
                     const vid = verts[idx];
@@ -538,15 +575,27 @@ function layoutRingSystem2D(systemRingIndices, heavyRings, heavyAdj) {
                     const pt = { x: cx + Math.cos(ang) * radius, y: cy + Math.sin(ang) * radius };
                     candMap.push([vid, pt]);
                     candPts.push(pt);
+                    candLookup.set(vid, pt);
                 }
 
-                const minAtomDist = minDistToPlaced(candPts, pos);
+                const candEdges = [];
+                for (let k = 0; k < n; k++) {
+                    const aId = verts[(i0 + k) % n];
+                    const bId = verts[(i0 + k + 1) % n];
+                    if (pos.has(aId) && pos.has(bId)) continue;
+                    const pa = candLookup.get(aId) || pos.get(aId);
+                    const pb = candLookup.get(bId) || pos.get(bId);
+                    if (pa && pb) candEdges.push({ aId, bId, pa, pb });
+                }
+
+                const crossings = countCandidateCrossings(candEdges, pos, heavyAdj);
+                const minAtomDist = minDistToPlaced(candPts, pos, new Set([u, v]));
                 let minCenterDist = Infinity;
                 for (const rc of ringCenters) {
                     const dc = Math.hypot(cx - rc.x, cy - rc.y);
                     if (dc < minCenterDist) minCenterDist = dc;
                 }
-                const score = minAtomDist * 3.0 + minCenterDist;
+                const score = -crossings * 50.0 + Math.min(minAtomDist, 2.5) * 3.0 + minCenterDist;
                 if (score > bestScore) {
                     bestScore = score;
                     bestAssign = candMap;
@@ -633,17 +682,32 @@ function layoutRingSystem2D(systemRingIndices, heavyRings, heavyAdj) {
                 const nx = -cdy / clen;
                 const ny = cdx / clen;
 
+                const startAtom = verts[startPlacedIdx];
+                const endAtom = verts[endPlacedIdx];
+                const ignoreEndpoints = new Set([startAtom, endAtom]);
+
                 let bestPts = null;
                 let bestScore = -Infinity;
                 for (const side of [1, -1]) {
                     const normal = { x: nx * side, y: ny * side };
                     const candPts = solveUnitArcChain(pStart, pEnd, chain.length, normal);
-                    const minClear = minDistToPlaced(candPts, pos);
+                    const candEdges = [];
+                    let prevId = startAtom;
+                    let prevPt = pStart;
+                    for (let j = 0; j < chain.length; j++) {
+                        candEdges.push({ aId: prevId, bId: chain[j], pa: prevPt, pb: candPts[j] });
+                        prevId = chain[j];
+                        prevPt = candPts[j];
+                    }
+                    candEdges.push({ aId: prevId, bId: endAtom, pa: prevPt, pb: pEnd });
+
+                    const crossings = countCandidateCrossings(candEdges, pos, heavyAdj);
+                    const minClear = minDistToPlaced(candPts, pos, ignoreEndpoints);
                     // Prefer expanding AWAY from already-placed interior atoms of this ring
                     let avgOutDist = 0;
                     for (const pt of candPts) avgOutDist += Math.hypot(pt.x - inX, pt.y - inY);
                     avgOutDist /= candPts.length;
-                    const score = minClear * 3.5 + avgOutDist * 1.2;
+                    const score = -crossings * 50.0 + Math.min(minClear, 2.5) * 3.5 + avgOutDist * 1.2;
                     if (score > bestScore) {
                         bestScore = score;
                         bestPts = candPts;
