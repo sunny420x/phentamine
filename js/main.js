@@ -2613,8 +2613,11 @@ function setStoredUserGeminiKey(rawKey) {
     return clean;
 }
 
-function buildGeminiAuthHeaders(extra = {}) {
+function buildGeminiAuthHeaders(extra = {}, { skipIfWhitelisted = false } = {}) {
     const headers = { ...extra };
+    if (skipIfWhitelisted && geminiWhitelisted && geminiCanUseServerKey) {
+        return headers;
+    }
     const userKey = getStoredUserGeminiKey();
     if (userKey) {
         headers['X-Gemini-Api-Key'] = userKey;
@@ -2769,120 +2772,113 @@ function renderProteinSummaryTab(protein) {
     const section = document.createElement('div');
     section.className = 'ai-section';
 
-    // 0. User Gemini API Key Card (stored strictly in localStorage: pentamine_gemini_api_key)
-    const userKeyCard = document.createElement('div');
-    userKeyCard.className = 'ai-config-card';
+    // 0. User Gemini API Key Card (hidden automatically when passphrase is in `whitelist`)
+    if (!geminiWhitelisted) {
+        const userKeyCard = document.createElement('div');
+        userKeyCard.className = 'ai-config-card';
 
-    const storedUserKey = getStoredUserGeminiKey();
-    const effectiveReady = Boolean(storedUserKey) || geminiCanUseServerKey || geminiKeyConfigured;
-    const badgeText = storedUserKey
-        ? t('aiUserKeyBadgeUser')
-        : (geminiCanUseServerKey ? t('aiUserKeyBadgeWhitelist') : t('aiUserKeyBadgeMissing'));
+        const storedUserKey = getStoredUserGeminiKey();
+        const effectiveReady = Boolean(storedUserKey);
+        const badgeText = storedUserKey ? t('aiUserKeyBadgeUser') : t('aiUserKeyBadgeMissing');
 
-    const ukHeader = document.createElement('div');
-    ukHeader.className = 'ai-model-row';
-    const ukLbl = document.createElement('span');
-    ukLbl.className = 'dock-sub-title';
-    ukLbl.textContent = t('aiUserKeyTitle');
-    const ukBadge = document.createElement('span');
-    ukBadge.className = 'ai-key-badge';
-    ukBadge.innerHTML = `<span class="ai-key-dot${effectiveReady ? '' : ' missing'}"></span><span>${escapeHtml(badgeText)}</span>`;
-    ukHeader.appendChild(ukLbl);
-    ukHeader.appendChild(ukBadge);
-    userKeyCard.appendChild(ukHeader);
+        const ukHeader = document.createElement('div');
+        ukHeader.className = 'ai-model-row';
+        const ukLbl = document.createElement('span');
+        ukLbl.className = 'dock-sub-title';
+        ukLbl.textContent = t('aiUserKeyTitle');
+        const ukBadge = document.createElement('span');
+        ukBadge.className = 'ai-key-badge';
+        ukBadge.innerHTML = `<span class="ai-key-dot${effectiveReady ? '' : ' missing'}"></span><span>${escapeHtml(badgeText)}</span>`;
+        ukHeader.appendChild(ukLbl);
+        ukHeader.appendChild(ukBadge);
+        userKeyCard.appendChild(ukHeader);
 
-    const ukRow = document.createElement('form');
-    ukRow.className = 'ai-user-key-row';
-    ukRow.autocomplete = 'off';
+        const ukRow = document.createElement('form');
+        ukRow.className = 'ai-user-key-row';
+        ukRow.autocomplete = 'off';
 
-    const ukWrap = document.createElement('div');
-    ukWrap.className = 'ai-user-key-input-wrap';
+        const ukWrap = document.createElement('div');
+        ukWrap.className = 'ai-user-key-input-wrap';
 
-    const ukInput = document.createElement('input');
-    ukInput.type = 'password';
-    ukInput.className = 'ai-user-key-input';
-    ukInput.spellcheck = false;
-    ukInput.autocomplete = 'off';
-    ukInput.placeholder = t('aiUserKeyPlaceholder');
-    ukInput.value = storedUserKey;
-    ukInput.disabled = isSummarizingAI;
+        const ukInput = document.createElement('input');
+        ukInput.type = 'password';
+        ukInput.className = 'ai-user-key-input';
+        ukInput.spellcheck = false;
+        ukInput.autocomplete = 'off';
+        ukInput.placeholder = t('aiUserKeyPlaceholder');
+        ukInput.value = storedUserKey;
+        ukInput.disabled = isSummarizingAI;
 
-    const ukToggle = document.createElement('button');
-    ukToggle.type = 'button';
-    ukToggle.className = 'ai-user-key-toggle';
-    ukToggle.setAttribute('aria-label', 'Show or hide API key');
-    ukToggle.setAttribute('aria-pressed', 'false');
-    ukToggle.innerHTML = `
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-            <circle cx="12" cy="12" r="3"></circle>
-        </svg>
-    `;
-    ukToggle.addEventListener('click', () => {
-        const show = ukInput.type === 'password';
-        ukInput.type = show ? 'text' : 'password';
-        ukToggle.setAttribute('aria-pressed', show ? 'true' : 'false');
-    });
+        const ukToggle = document.createElement('button');
+        ukToggle.type = 'button';
+        ukToggle.className = 'ai-user-key-toggle';
+        ukToggle.setAttribute('aria-label', 'Show or hide API key');
+        ukToggle.setAttribute('aria-pressed', 'false');
+        ukToggle.innerHTML = `
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+        `;
+        ukToggle.addEventListener('click', () => {
+            const show = ukInput.type === 'password';
+            ukInput.type = show ? 'text' : 'password';
+            ukToggle.setAttribute('aria-pressed', show ? 'true' : 'false');
+        });
 
-    ukWrap.appendChild(ukInput);
-    ukWrap.appendChild(ukToggle);
-    ukRow.appendChild(ukWrap);
+        ukWrap.appendChild(ukInput);
+        ukWrap.appendChild(ukToggle);
+        ukRow.appendChild(ukWrap);
 
-    const ukSaveBtn = document.createElement('button');
-    ukSaveBtn.type = 'submit';
-    ukSaveBtn.className = 'ai-user-key-btn';
-    ukSaveBtn.textContent = t('aiUserKeySave');
-    ukSaveBtn.disabled = isSummarizingAI;
-    ukRow.appendChild(ukSaveBtn);
+        const ukSaveBtn = document.createElement('button');
+        ukSaveBtn.type = 'submit';
+        ukSaveBtn.className = 'ai-user-key-btn';
+        ukSaveBtn.textContent = t('aiUserKeySave');
+        ukSaveBtn.disabled = isSummarizingAI;
+        ukRow.appendChild(ukSaveBtn);
 
-    if (storedUserKey) {
-        const ukClearBtn = document.createElement('button');
-        ukClearBtn.type = 'button';
-        ukClearBtn.className = 'ai-user-key-btn clear';
-        ukClearBtn.textContent = t('aiUserKeyClear');
-        ukClearBtn.disabled = isSummarizingAI;
-        ukClearBtn.addEventListener('click', async () => {
-            setStoredUserGeminiKey('');
+        if (storedUserKey) {
+            const ukClearBtn = document.createElement('button');
+            ukClearBtn.type = 'button';
+            ukClearBtn.className = 'ai-user-key-btn clear';
+            ukClearBtn.textContent = t('aiUserKeyClear');
+            ukClearBtn.disabled = isSummarizingAI;
+            ukClearBtn.addEventListener('click', async () => {
+                setStoredUserGeminiKey('');
+                activeAiError = null;
+                await fetchGeminiModelsConfig();
+                if (activeProteinData && currentViewKind === 'protein') {
+                    renderProteinSummaryTab(activeProteinData);
+                }
+            });
+            ukRow.appendChild(ukClearBtn);
+        }
+
+        ukRow.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const saved = setStoredUserGeminiKey(ukInput.value);
             activeAiError = null;
             await fetchGeminiModelsConfig();
+            if (saved) {
+                setReceptorStatus(t('aiUserKeySavedNotice'));
+            }
             if (activeProteinData && currentViewKind === 'protein') {
                 renderProteinSummaryTab(activeProteinData);
             }
         });
-        ukRow.appendChild(ukClearBtn);
+
+        userKeyCard.appendChild(ukRow);
+
+        const ukNote = document.createElement('div');
+        ukNote.className = 'ai-user-key-note';
+        ukNote.innerHTML = escapeHtml(t('aiUserKeyPrivacyNote')).replace(
+            /&quot;pentamine_gemini_api_key&quot;/g,
+            '<code>pentamine_gemini_api_key</code>'
+        );
+        userKeyCard.appendChild(ukNote);
+
+        section.appendChild(userKeyCard);
     }
-
-    ukRow.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        const saved = setStoredUserGeminiKey(ukInput.value);
-        activeAiError = null;
-        await fetchGeminiModelsConfig();
-        if (saved) {
-            setReceptorStatus(t('aiUserKeySavedNotice'));
-        }
-        if (activeProteinData && currentViewKind === 'protein') {
-            renderProteinSummaryTab(activeProteinData);
-        }
-    });
-
-    userKeyCard.appendChild(ukRow);
-
-    const ukNote = document.createElement('div');
-    ukNote.className = 'ai-user-key-note';
-    ukNote.innerHTML = escapeHtml(t('aiUserKeyPrivacyNote')).replace(
-        /&quot;pentamine_gemini_api_key&quot;/g,
-        '<code>pentamine_gemini_api_key</code>'
-    );
-    userKeyCard.appendChild(ukNote);
-
-    if (geminiCanUseServerKey && !storedUserKey) {
-        const wlNote = document.createElement('div');
-        wlNote.className = 'ai-user-key-whitelist-note';
-        wlNote.textContent = t('aiUserKeyWhitelistNote');
-        userKeyCard.appendChild(wlNote);
-    }
-
-    section.appendChild(userKeyCard);
 
     // 1. Model Selector Card
     const configCard = document.createElement('div');
@@ -2894,6 +2890,12 @@ function renderProteinSummaryTab(protein) {
     lbl.className = 'dock-sub-title';
     lbl.textContent = t('geminiModel');
     labelRow.appendChild(lbl);
+    if (geminiWhitelisted) {
+        const keyBadge = document.createElement('span');
+        keyBadge.className = 'ai-key-badge';
+        keyBadge.innerHTML = `<span class="ai-key-dot${geminiCanUseServerKey ? '' : ' missing'}"></span><span>${escapeHtml(geminiCanUseServerKey ? t('aiUserKeyBadgeWhitelist') : t('envKeyMissing'))}</span>`;
+        labelRow.appendChild(keyBadge);
+    }
     configCard.appendChild(labelRow);
 
     const select = document.createElement('select');
@@ -3052,7 +3054,7 @@ async function runGeminiSummary(protein, dockRes, pose) {
         const payload = buildSummaryRequestPayload(protein, dockRes, pose);
         const res = await fetch('/api/dock/summary', {
             method: 'POST',
-            headers: buildGeminiAuthHeaders({ 'Content-Type': 'application/json' }),
+            headers: buildGeminiAuthHeaders({ 'Content-Type': 'application/json' }, { skipIfWhitelisted: true }),
             body: JSON.stringify(payload),
         });
         const data = await res.json().catch(() => ({}));
