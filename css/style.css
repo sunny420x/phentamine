@@ -2875,19 +2875,21 @@ html, body {
 }
 
 .library-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    display: flex;
+    flex-direction: column;
     gap: 8px;
     overflow-y: auto;
     padding-right: 2px;
     min-height: 150px;
-    max-height: 48vh;
+    max-height: 52vh;
 }
 
 .library-card {
     position: relative;
     display: flex;
     align-items: stretch;
+    flex-shrink: 0;
+    width: 100%;
     border-radius: var(--radius-md);
     border: 1px solid var(--glass-border);
     background: rgba(15, 23, 42, 0.62);
@@ -2933,18 +2935,18 @@ html, body {
 .library-card-head {
     width: 100%;
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
-    gap: 8px;
+    gap: 10px;
 }
 
 .library-card-title {
     font-size: 13px;
     font-weight: 600;
+    line-height: 1.35;
     color: var(--text-primary);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    word-break: break-word;
 }
 
 .library-card-badge {
@@ -5120,4 +5122,191 @@ html, body {
     background: rgba(245, 158, 11, 0.1);
     border-color: rgba(217, 119, 6, 0.35);
     color: #92400e;
+}
+
+/* ==========================================================================
+   Saved Docking Profiles (Library Tab + Save Modal + Single-Row Cards)
+   ========================================================================== */
+
+.library-folder-icon.profile-folder {
+    color: #34d399;
+}
+
+.library-card.profile-card:hover {
+    border-color: rgba(52, 211, 153, 0.55);
+}
+
+.library-card.profile-card.active {
+    border-color: rgba(52, 211, 153, 0.78);
+    background: rgba(16, 185, 129, 0.12);
+}
+
+.library-card-badges {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.library-card-badge.profile-score {
+    background: rgba(16, 185, 129, 0.16);
+    border-color: rgba(52, 211, 153, 0.4);
+    color: #6ee7b7;
+}
+
+.profile-hits-line {
+    width: 100%;
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text-secondary);
+    word-break: break-word;
+}
+
+.library-card-rename {
+    width: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-left: 1px solid rgba(148, 163, 184, 0.12);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.14s ease, color 0.14s ease;
+}
+
+.library-card-rename svg {
+    width: 14px;
+    height: 14px;
+}
+
+.library-card-rename:hover {
+    background: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
+}
+
+.screening-save-btn {
+    border-color: rgba(52, 211, 153, 0.4);
+    color: #6ee7b7;
+}
+
+.screening-save-btn:hover:not(:disabled) {
+    background: rgba(16, 185, 129, 0.18);
+    border-color: rgba(52, 211, 153, 0.65);
+    color: #a7f3d0;
+}
+
+.screening-save-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.save-profile-modal {
+    width: min(460px, calc(100vw - 32px));
+    padding: 20px 22px 22px;
+    border-radius: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.save-profile-form {
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+}
+
+.save-profile-preview {
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    background: rgba(15, 23, 42, 0.48);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: #cbd5e1;
+}
+
+.save-profile-preview-title {
+    font-weight: 600;
+    color: #f8fafc;
+}
+
+.save-profile-preview-meta {
+    color: #94a3b8;
+    font-size: 11px;
+}
+
+.save-profile-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 2px;
+}
+
+.save-profile-cancel {
+    width: auto;
+    padding: 0 14px;
+    height: 36px;
+}
+
+.save-profile-confirm {
+    height: 36px;
+    padding: 0 16px;
+}
+
+:root[data-theme="light"] .library-folder-icon.profile-folder {
+    color: #059669;
+}
+
+:root[data-theme="light"] .library-card.profile-card:hover {
+    border-color: rgba(5, 150, 105, 0.48);
+}
+
+:root[data-theme="light"] .library-card.profile-card.active {
+    border-color: rgba(5, 150, 105, 0.65);
+    background: rgba(16, 185, 129, 0.08);
+}
+
+:root[data-theme="light"] .library-card-badge.profile-score {
+    background: rgba(16, 185, 129, 0.12);
+    border-color: rgba(5, 150, 105, 0.35);
+    color: #047857;
+}
+
+:root[data-theme="light"] .library-card-rename:hover {
+    background: rgba(2, 132, 199, 0.12);
+    color: #0284c7;
+}
+
+:root[data-theme="light"] .screening-save-btn {
+    border-color: rgba(5, 150, 105, 0.4);
+    color: #047857;
+    background: rgba(16, 185, 129, 0.08);
+}
+
+:root[data-theme="light"] .screening-save-btn:hover:not(:disabled) {
+    background: rgba(16, 185, 129, 0.16);
+    border-color: rgba(5, 150, 105, 0.62);
+    color: #065f46;
+}
+
+:root[data-theme="light"] .save-profile-preview {
+    background: rgba(241, 245, 249, 0.88);
+    border-color: rgba(15, 23, 42, 0.12);
+    color: #334155;
+}
+
+:root[data-theme="light"] .save-profile-preview-title {
+    color: #0f172a;
+}
+
+:root[data-theme="light"] .save-profile-preview-meta {
+    color: #64748b;
 }

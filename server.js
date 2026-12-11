@@ -29,6 +29,11 @@ import {
     createOrGetSharedState,
     getSharedState,
     pruneStaleSharedStates,
+    listDockingProfiles,
+    createDockingProfile,
+    getDockingProfile,
+    renameDockingProfile,
+    deleteDockingProfile,
 } from './db.js';
 import { computeMoleculeInfo } from './js/chemistry.js';
 import {
@@ -962,12 +967,147 @@ export function createApp() {
     app.get('/api/library', async (req, res) => {
         const ws = getRequestWorkspace(req);
         const limit = req.query.limit ?? 100;
-        const [molecules, proteins] = await Promise.all([
+        const [molecules, proteins, profiles] = await Promise.all([
             ws.isGuest ? Promise.resolve([]) : listHistory(limit, ws.key),
             listProteinLibrary(limit),
+            ws.isGuest ? Promise.resolve([]) : listDockingProfiles(limit, ws.key),
         ]);
         res.set('Cache-Control', 'no-store');
-        res.json({ molecules, proteins, isGuest: ws.isGuest });
+        res.json({ molecules, proteins, profiles, isGuest: ws.isGuest });
+    });
+
+    // --- Saved Docking & Screening Profiles REST API (Passphrase-isolated; Disabled in Guest Mode) ---
+
+    app.get('/api/library/profiles', async (req, res) => {
+        const ws = getRequestWorkspace(req);
+        const limit = req.query.limit ?? 100;
+        const profiles = ws.isGuest ? [] : await listDockingProfiles(limit, ws.key);
+        res.set('Cache-Control', 'no-store');
+        res.json({ profiles, isGuest: ws.isGuest });
+    });
+
+    app.post('/api/library/profiles', async (req, res) => {
+        const ws = getRequestWorkspace(req);
+        if (ws.isGuest) {
+            return res.status(403).json({
+                error: 'Saving docking profiles is disabled in Guest mode. Please enter a passphrase first.',
+                isGuest: true,
+            });
+        }
+
+        const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+        if (!name || name.length > 180) {
+            return res.status(400).json({ error: 'Profile name is required (1–180 characters)' });
+        }
+
+        const proteinSeqHash = typeof req.body?.proteinSeqHash === 'string' ? req.body.proteinSeqHash.trim() : '';
+        const proteinName = typeof req.body?.proteinName === 'string' ? req.body.proteinName.trim() : '';
+        if (!proteinSeqHash) {
+            return res.status(400).json({ error: 'Active protein seqHash is required' });
+        }
+
+        const payload = req.body?.payload;
+        if (!payload || typeof payload !== 'object' || !Array.isArray(payload.screeningResults) || payload.screeningResults.length === 0) {
+            return res.status(400).json({ error: 'At least one docking result is required to save a profile' });
+        }
+
+        const ranked = payload.screeningResults.slice(0, 30);
+        const topEntry = ranked[0] || null;
+        const summary = ranked.map((r, idx) => ({
+            rank: idx + 1,
+            ligandName: String(r?.ligandName || r?.ligandSmiles || '').slice(0, 160),
+            ligandSmiles: String(r?.ligandSmiles || '').slice(0, 512),
+            bestScore: Number.isFinite(Number(r?.bestScore)) ? Number(r.bestScore) : null,
+            unit: typeof r?.poses?.[0]?.unit === 'string' ? r.poses[0].unit : (typeof r?.unit === 'string' ? r.unit : null),
+        }));
+
+        try {
+            const profile = await createDockingProfile({
+                workspaceKey: ws.key,
+                name,
+                proteinSeqHash,
+                proteinName: proteinName || proteinSeqHash,
+                proteinPdbId: typeof req.body?.proteinPdbId === 'string' ? req.body.proteinPdbId.trim() : null,
+                proteinUniprotId: typeof req.body?.proteinUniprotId === 'string' ? req.body.proteinUniprotId.trim() : null,
+                ligandCount: ranked.length,
+                bestScore: Number.isFinite(Number(topEntry?.bestScore)) ? Number(topEntry.bestScore) : null,
+                scoreUnit: topEntry?.poses?.[0]?.unit || topEntry?.unit || null,
+                topLigandName: topEntry?.ligandName || topEntry?.ligandSmiles || null,
+                engine: topEntry?.engine || null,
+                summary,
+                payload: {
+                    ...payload,
+                    screeningResults: ranked,
+                },
+            });
+            res.set('Cache-Control', 'no-store');
+            return res.status(201).json({ profile });
+        } catch (err) {
+            return res.status(400).json({ error: err?.message || 'Unable to save docking profile' });
+        }
+    });
+
+    app.get('/api/library/profiles/:id', async (req, res) => {
+        const ws = getRequestWorkspace(req);
+        if (ws.isGuest) {
+            return res.status(403).json({ error: 'Docking profiles are disabled in Guest mode', isGuest: true });
+        }
+        const id = Number.parseInt(req.params.id, 10);
+        if (!Number.isInteger(id) || String(id) !== req.params.id) {
+            return res.status(400).json({ error: 'Invalid profile ID' });
+        }
+        const profile = await getDockingProfile(id, ws.key);
+        if (!profile) {
+            return res.status(404).json({ error: 'Docking profile not found' });
+        }
+        let protein = null;
+        try {
+            if (profile.proteinSeqHash) {
+                protein = await getProteinLibraryItemBySeqHash(profile.proteinSeqHash);
+            }
+        } catch {
+            // Non-fatal
+        }
+        res.set('Cache-Control', 'no-store');
+        return res.json({ profile, protein });
+    });
+
+    app.patch('/api/library/profiles/:id', async (req, res) => {
+        const ws = getRequestWorkspace(req);
+        if (ws.isGuest) {
+            return res.status(403).json({ error: 'Docking profiles are disabled in Guest mode', isGuest: true });
+        }
+        const id = Number.parseInt(req.params.id, 10);
+        if (!Number.isInteger(id) || String(id) !== req.params.id) {
+            return res.status(400).json({ error: 'Invalid profile ID' });
+        }
+        const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+        if (!name || name.length > 180) {
+            return res.status(400).json({ error: 'Profile name is required (1–180 characters)' });
+        }
+        const profile = await renameDockingProfile(id, name, ws.key);
+        if (!profile) {
+            return res.status(404).json({ error: 'Docking profile not found' });
+        }
+        res.set('Cache-Control', 'no-store');
+        return res.json({ profile });
+    });
+
+    app.delete('/api/library/profiles/:id', async (req, res) => {
+        const ws = getRequestWorkspace(req);
+        if (ws.isGuest) {
+            return res.status(403).json({ error: 'Docking profiles are disabled in Guest mode', isGuest: true });
+        }
+        const id = Number.parseInt(req.params.id, 10);
+        if (!Number.isInteger(id) || String(id) !== req.params.id) {
+            return res.status(400).json({ error: 'Invalid profile ID' });
+        }
+        const deleted = await deleteDockingProfile(id, ws.key);
+        if (!deleted) {
+            return res.status(404).json({ error: 'Docking profile not found' });
+        }
+        res.set('Cache-Control', 'no-store');
+        return res.json({ deleted: true, id });
     });
 
     app.get('/api/library/proteins/search', async (req, res) => {

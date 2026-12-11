@@ -189,6 +189,7 @@
                         <span id="screeningCountBadge" class="receptor-count-badge">0</span>
                     </div>
                     <div class="receptor-actions">
+                        <button id="saveDockProfileBtn" class="icon-btn icon-btn-text screening-save-btn" type="button" title="Save current ranking &amp; docking as a named profile" data-i18n="saveProfileShort">Save</button>
                         <button id="exportScreeningCsvBtn" class="icon-btn icon-btn-text" type="button" title="Export ranking table as CSV">CSV</button>
                         <button id="toggleScreeningPanelBtn" class="icon-btn" type="button" title="Collapse / expand ranking">−</button>
                         <button id="clearScreeningBtn" class="icon-btn" type="button" title="Clear screening comparison">×</button>
@@ -477,6 +478,16 @@
                         </svg>
                         <span data-i18n="libraryFolderOnline">Online Search</span>
                     </button>
+                    <button class="library-folder-btn" data-folder="profiles" role="tab" aria-selected="false" type="button">
+                        <svg class="library-folder-icon profile-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                            <polyline points="14 2 14 8 20 8"></polyline>
+                            <line x1="8" y1="13" x2="16" y2="13"></line>
+                            <line x1="8" y1="17" x2="13" y2="17"></line>
+                        </svg>
+                        <span data-i18n="libraryFolderProfiles">Profiles</span>
+                        <span id="libraryProfileCount" class="library-folder-count">0</span>
+                    </button>
                 </div>
 
                 <div id="libraryLocalSearchWrap" class="library-search-wrap">
@@ -540,6 +551,37 @@
             <div class="dock-toast-foot">
                 <span id="dockToastStage" class="dock-toast-stage">Preparing...</span>
                 <span id="dockToastMeta" class="dock-toast-meta"></span>
+            </div>
+        </div>
+
+        <!-- Save Docking & Ranking Profile Modal -->
+        <div id="saveProfileModalBackdrop" class="modal-backdrop" aria-hidden="true">
+            <div class="save-profile-modal glass-panel" role="dialog" aria-modal="true" aria-labelledby="saveProfileModalTitle">
+                <div class="modal-header">
+                    <div>
+                        <h2 id="saveProfileModalTitle" data-i18n="saveProfileModalTitle">Save Docking Profile</h2>
+                        <p class="modal-subtitle" data-i18n="saveProfileModalSubtitle">Save the current Screening Ranking and all docked poses as a reusable dossier in Library</p>
+                    </div>
+                    <button id="closeSaveProfileModalBtn" class="icon-btn" type="button" aria-label="Close dialog">×</button>
+                </div>
+
+                <form id="saveProfileForm" class="save-profile-form" autocomplete="off">
+                    <label class="workspace-field-label" for="saveProfileNameInput" data-i18n="saveProfileNameLabel">Profile Name</label>
+                    <input
+                        id="saveProfileNameInput"
+                        class="workspace-pass-input"
+                        type="text"
+                        maxlength="180"
+                        spellcheck="false"
+                        placeholder="e.g. A1R Xanthine Analogues Round 1"
+                    />
+                    <div id="saveProfilePreview" class="save-profile-preview"></div>
+                    <div id="saveProfileError" class="workspace-error" role="alert" style="display: none;"></div>
+                    <div class="save-profile-actions">
+                        <button id="cancelSaveProfileBtn" class="workspace-guest-btn save-profile-cancel" type="button" data-i18n="cancelBtn">Cancel</button>
+                        <button id="confirmSaveProfileBtn" class="btn-primary save-profile-confirm" type="submit" data-i18n="saveProfileConfirmBtn">Save Profile</button>
+                    </div>
+                </form>
             </div>
         </div>
 

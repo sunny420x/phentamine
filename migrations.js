@@ -204,6 +204,33 @@ export const MIGRATIONS = [
             }
         },
     },
+    {
+        version: 8,
+        name: '008_create_docking_profiles',
+        statements: [
+            `CREATE TABLE IF NOT EXISTS docking_profiles (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                workspace_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                name VARCHAR(180) NOT NULL,
+                protein_seq_hash VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                protein_name VARCHAR(255) NOT NULL,
+                protein_pdb_id VARCHAR(32) NULL,
+                protein_uniprot_id VARCHAR(32) NULL,
+                ligand_count INT UNSIGNED NOT NULL DEFAULT 1,
+                best_score DOUBLE NULL,
+                score_unit VARCHAR(64) NULL,
+                top_ligand_name VARCHAR(255) NULL,
+                engine VARCHAR(80) NULL,
+                summary_json TEXT NULL,
+                payload_json LONGTEXT NOT NULL,
+                created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                updated_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                PRIMARY KEY (id),
+                KEY idx_docking_profiles_ws_updated (workspace_key, updated_at, id),
+                KEY idx_docking_profiles_protein (protein_seq_hash)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+        ],
+    },
 ];
 
 function computeMigrationChecksum(migration) {

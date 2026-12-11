@@ -703,3 +703,177 @@ export async function pruneStaleSharedStates(maxAgeDays = 90) {
     );
     return Number(result.affectedRows || 0);
 }
+
+// --- Saved Docking & Screening Profiles (Isolated Per Passphrase Workspace; Disabled in Guest Mode) ---
+
+function formatDockingProfileMeta(row) {
+    if (!row) return null;
+    let summary = [];
+    if (row.summary_json) {
+        try {
+            const parsed = JSON.parse(row.summary_json);
+            if (Array.isArray(parsed)) summary = parsed;
+        } catch {
+            summary = [];
+        }
+    }
+    return {
+        id: Number(row.id),
+        name: row.name,
+        proteinSeqHash: row.protein_seq_hash,
+        proteinName: row.protein_name,
+        proteinPdbId: row.protein_pdb_id || null,
+        proteinUniprotId: row.protein_uniprot_id || null,
+        ligandCount: Number(row.ligand_count || 0),
+        bestScore: row.best_score !== null && row.best_score !== undefined ? Number(row.best_score) : null,
+        scoreUnit: row.score_unit || null,
+        topLigandName: row.top_ligand_name || null,
+        engine: row.engine || null,
+        summary,
+        createdAt: toIsoTimestamp(row.created_at),
+        updatedAt: toIsoTimestamp(row.updated_at),
+    };
+}
+
+export async function listDockingProfiles(limit = 100, workspaceKey = GUEST_WORKSPACE_KEY) {
+    const wsKey = normalizeWorkspaceKey(workspaceKey);
+    if (wsKey === GUEST_WORKSPACE_KEY) return [];
+    const db = await getPool();
+    const safeLimit = Math.max(1, Math.min(200, Number.parseInt(limit, 10) || 100));
+    const [rows] = await db.query(
+        `SELECT id, name, protein_seq_hash, protein_name, protein_pdb_id, protein_uniprot_id,
+                ligand_count, best_score, score_unit, top_ligand_name, engine, summary_json,
+                created_at, updated_at
+         FROM docking_profiles
+         WHERE workspace_key = ?
+         ORDER BY updated_at DESC, id DESC
+         LIMIT ?`,
+        [wsKey, safeLimit]
+    );
+    return rows.map(formatDockingProfileMeta);
+}
+
+export async function createDockingProfile({
+    workspaceKey = GUEST_WORKSPACE_KEY,
+    name,
+    proteinSeqHash,
+    proteinName,
+    proteinPdbId = null,
+    proteinUniprotId = null,
+    ligandCount = 1,
+    bestScore = null,
+    scoreUnit = null,
+    topLigandName = null,
+    engine = null,
+    summary = [],
+    payload,
+}) {
+    const wsKey = normalizeWorkspaceKey(workspaceKey);
+    if (wsKey === GUEST_WORKSPACE_KEY) return null;
+    if (!name || !proteinSeqHash || !payload) {
+        throw new Error('Profile name, protein, and docking payload are required');
+    }
+
+    const serializedPayload = JSON.stringify(payload);
+    if (serializedPayload.length > 8 * 1024 * 1024) {
+        throw new Error('Docking profile payload exceeds 8 MB limit');
+    }
+    const serializedSummary = JSON.stringify(Array.isArray(summary) ? summary.slice(0, 20) : []);
+
+    const db = await getPool();
+    const [res] = await db.query(
+        `INSERT INTO docking_profiles (
+            workspace_key, name, protein_seq_hash, protein_name, protein_pdb_id, protein_uniprot_id,
+            ligand_count, best_score, score_unit, top_ligand_name, engine, summary_json, payload_json
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+            wsKey,
+            String(name).trim().slice(0, 180),
+            String(proteinSeqHash).trim().slice(0, 64),
+            String(proteinName || 'Protein').trim().slice(0, 255),
+            proteinPdbId ? String(proteinPdbId).trim().slice(0, 32) : null,
+            proteinUniprotId ? String(proteinUniprotId).trim().slice(0, 32) : null,
+            Math.max(0, Number.parseInt(ligandCount, 10) || 0),
+            bestScore !== null && bestScore !== undefined && Number.isFinite(Number(bestScore)) ? Number(bestScore) : null,
+            scoreUnit ? String(scoreUnit).trim().slice(0, 64) : null,
+            topLigandName ? String(topLigandName).trim().slice(0, 255) : null,
+            engine ? String(engine).trim().slice(0, 80) : null,
+            serializedSummary,
+            serializedPayload,
+        ]
+    );
+    const insertId = Number(res.insertId);
+    const [rows] = await db.query(
+        `SELECT id, name, protein_seq_hash, protein_name, protein_pdb_id, protein_uniprot_id,
+                ligand_count, best_score, score_unit, top_ligand_name, engine, summary_json,
+                created_at, updated_at
+         FROM docking_profiles
+         WHERE id = ? AND workspace_key = ?
+         LIMIT 1`,
+        [insertId, wsKey]
+    );
+    return formatDockingProfileMeta(rows[0]);
+}
+
+export async function getDockingProfile(id, workspaceKey = GUEST_WORKSPACE_KEY) {
+    const wsKey = normalizeWorkspaceKey(workspaceKey);
+    if (wsKey === GUEST_WORKSPACE_KEY) return null;
+    const db = await getPool();
+    const [rows] = await db.query(
+        `SELECT id, name, protein_seq_hash, protein_name, protein_pdb_id, protein_uniprot_id,
+                ligand_count, best_score, score_unit, top_ligand_name, engine, summary_json,
+                payload_json, created_at, updated_at
+         FROM docking_profiles
+         WHERE id = ? AND workspace_key = ?
+         LIMIT 1`,
+        [id, wsKey]
+    );
+    const row = rows[0];
+    if (!row) return null;
+    try {
+        const meta = formatDockingProfileMeta(row);
+        return {
+            ...meta,
+            payload: JSON.parse(row.payload_json),
+        };
+    } catch {
+        return null;
+    }
+}
+
+export async function renameDockingProfile(id, name, workspaceKey = GUEST_WORKSPACE_KEY) {
+    const wsKey = normalizeWorkspaceKey(workspaceKey);
+    if (wsKey === GUEST_WORKSPACE_KEY) return null;
+    const cleanName = String(name || '').trim().slice(0, 180);
+    if (!cleanName) return null;
+    const db = await getPool();
+    const [res] = await db.query(
+        `UPDATE docking_profiles
+         SET name = ?, updated_at = CURRENT_TIMESTAMP(3)
+         WHERE id = ? AND workspace_key = ?`,
+        [cleanName, id, wsKey]
+    );
+    if (Number(res.affectedRows || 0) === 0) return null;
+    const [rows] = await db.query(
+        `SELECT id, name, protein_seq_hash, protein_name, protein_pdb_id, protein_uniprot_id,
+                ligand_count, best_score, score_unit, top_ligand_name, engine, summary_json,
+                created_at, updated_at
+         FROM docking_profiles
+         WHERE id = ? AND workspace_key = ?
+         LIMIT 1`,
+        [id, wsKey]
+    );
+    return formatDockingProfileMeta(rows[0]);
+}
+
+export async function deleteDockingProfile(id, workspaceKey = GUEST_WORKSPACE_KEY) {
+    const wsKey = normalizeWorkspaceKey(workspaceKey);
+    if (wsKey === GUEST_WORKSPACE_KEY) return false;
+    const db = await getPool();
+    const [result] = await db.query(
+        'DELETE FROM docking_profiles WHERE id = ? AND workspace_key = ?',
+        [id, wsKey]
+    );
+    return Number(result.affectedRows || 0) > 0;
+}
