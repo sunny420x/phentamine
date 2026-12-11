@@ -74,6 +74,7 @@ const admetBbbNote = document.getElementById('admetBbbNote');
 const smilesCard = document.getElementById('smilesCard');
 const smilesCardLabel = document.getElementById('smilesCardLabel');
 const smilesCardValue = document.getElementById('smilesCardValue');
+const saveActiveMolBtn = document.getElementById('saveActiveMolBtn');
 const copyActiveSmilesBtn = document.getElementById('copyActiveSmilesBtn');
 const editActiveSmilesBtn = document.getElementById('editActiveSmilesBtn');
 
@@ -251,6 +252,7 @@ let libraryProteins = [];
 let libraryProfiles = [];
 let activeLoadedProfileId = null;
 let isSavingProfile = false;
+let activeDockSelect2Closer = null;
 let libraryLoading = false;
 let librarySearchQuery = '';
 let libraryOnlineProvider = 'uniprot'; // 'uniprot' | 'rcsb'
@@ -480,6 +482,11 @@ function getActiveEditableSmilesContext() {
     };
 }
 
+function isSmilesSavedInLibrary(smiles) {
+    if (!smiles || isGuestMode()) return false;
+    return historyItems.some((it) => it.smiles === smiles);
+}
+
 function updateSmilesCard() {
     if (!smilesCard) return;
     const ctx = getActiveEditableSmilesContext();
@@ -495,6 +502,41 @@ function updateSmilesCard() {
         smilesCardValue.textContent = ctx.smiles;
         smilesCardValue.title = ctx.smiles;
     }
+    if (saveActiveMolBtn) {
+        const guest = isGuestMode();
+        const saved = !guest && isSmilesSavedInLibrary(ctx.smiles);
+        saveActiveMolBtn.disabled = guest;
+        saveActiveMolBtn.classList.toggle('is-saved', saved);
+        saveActiveMolBtn.title = guest
+            ? t('saveToLibGuestDisabled')
+            : (saved ? t('savedInLibraryTitle') : t('saveToLibraryTitle'));
+    }
+}
+
+async function saveMoleculeContextToLibrary({ smiles, iupacName = null, name = null } = {}) {
+    if (!smiles || isGuestMode()) return false;
+    let info = { formulaPretty: null, molecularWeight: 0 };
+    try {
+        const parsed = parseSMILES(smiles);
+        info = computeMoleculeInfo(parsed);
+    } catch {
+        // Non-fatal fallback
+    }
+    const saved = await saveSearchToHistory({
+        smiles,
+        iupacName: iupacName || name || smiles,
+        name: name || iupacName || smiles,
+        info,
+    });
+    if (saved) {
+        libraryMolecules = [...historyItems];
+        updateSmilesCard();
+        if (currentViewKind === 'protein' && activeProteinData && activeProteinTab === 'docking') {
+            renderProteinDockingTab(activeProteinData);
+        }
+        return true;
+    }
+    return false;
 }
 
 async function openActiveSmilesInDraw() {
@@ -755,10 +797,11 @@ async function fetchHistory() {
         historyApiAvailable = true;
         historyItems = [];
         renderHistoryPills();
+        updateSmilesCard();
         return;
     }
     try {
-        const res = await fetch('/api/history?limit=40', { cache: 'no-store' });
+        const res = await fetch('/api/history?limit=200', { cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         historyApiAvailable = true;
@@ -769,17 +812,20 @@ async function fetchHistory() {
         console.warn('History API unavailable:', err);
     }
     renderHistoryPills();
+    updateSmilesCard();
 }
 
 async function saveSearchToHistory({ smiles, iupacName, name, info }) {
-    if (isGuestMode()) return;
+    if (isGuestMode()) return null;
     try {
         const payload = {
             smiles,
             iupacName: iupacName || null,
             name: name || null,
-            formula: info.formulaPretty,
-            molecularWeight: Number(info.molecularWeight.toFixed(2)),
+            formula: info?.formulaPretty || null,
+            molecularWeight: Number.isFinite(Number(info?.molecularWeight))
+                ? Number(Number(info.molecularWeight).toFixed(2))
+                : null,
         };
         const res = await fetch('/api/history', {
             method: 'POST',
@@ -795,11 +841,15 @@ async function saveSearchToHistory({ smiles, iupacName, name, info }) {
                 ...historyItems.filter((it) => it.id !== data.item.id && it.smiles !== data.item.smiles),
             ];
             renderHistoryPills();
+            updateSmilesCard();
+            return data.item;
         }
+        return null;
     } catch (err) {
         historyApiAvailable = false;
-        console.warn('Failed to save history to SQLite:', err);
+        console.warn('Failed to save molecule to Library:', err);
         renderHistoryPills();
+        return null;
     }
 }
 
@@ -1257,7 +1307,12 @@ function renderProteinDockingTab(protein) {
     });
     section.appendChild(form);
 
-    // 2. Quick-pick Ligands from History (or starter suggestions if Guest / empty)
+    // 2. Searchable Select2-style Ligand Picker from Library (or starter suggestions if Guest / empty)
+    if (activeDockSelect2Closer) {
+        activeDockSelect2Closer();
+        activeDockSelect2Closer = null;
+    }
+
     const histTitle = document.createElement('div');
     histTitle.className = 'dock-sub-title';
     histTitle.textContent = isGuestMode()
@@ -1265,38 +1320,147 @@ function renderProteinDockingTab(protein) {
         : (historyItems.length > 0 ? t('selectFromHistory') : t('noHistoryTryStarter'));
     section.appendChild(histTitle);
 
-    const pickerList = document.createElement('div');
-    pickerList.className = 'dock-picker-list';
-
     const quickList = (!isGuestMode() && historyItems.length > 0)
-        ? historyItems.slice(0, 12).map((it) => ({
+        ? historyItems.map((it) => ({
             label: it.iupacName || it.name || it.smiles,
+            altName: it.name && it.name !== it.iupacName ? it.name : '',
             smiles: it.smiles,
-            formula: it.formula,
+            formula: it.formula || '',
         }))
         : [
-            { label: 'Dopamine', smiles: 'NCCc1ccc(O)c(O)c1', formula: 'C₈H₁₁NO₂' },
-            { label: 'Amphetamine', smiles: 'CC(N)Cc1ccccc1', formula: 'C₉H₁₃N' },
-            { label: 'Caffeine', smiles: 'Cn1cnc2c1c(=O)n(C)c(=O)n2C', formula: 'C₈H₁₀N₄O₂' },
-            { label: 'Aspirin', smiles: 'CC(=O)Oc1ccccc1C(=O)O', formula: 'C₉H₈O₄' },
+            { label: 'Dopamine', altName: '', smiles: 'NCCc1ccc(O)c(O)c1', formula: 'C₈H₁₁NO₂' },
+            { label: 'Amphetamine', altName: '', smiles: 'CC(N)Cc1ccccc1', formula: 'C₉H₁₃N' },
+            { label: 'Caffeine', altName: '', smiles: 'Cn1cnc2c1c(=O)n(C)c(=O)n2C', formula: 'C₈H₁₀N₄O₂' },
+            { label: 'Aspirin', altName: '', smiles: 'CC(=O)Oc1ccccc1C(=O)O', formula: 'C₉H₈O₄' },
         ];
 
-    for (const item of quickList) {
-        const chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = 'dock-ligand-chip';
-        if (activeDockResult && activeDockResult.ligandSmiles === item.smiles) {
-            chip.classList.add('active');
+    const s2Wrap = document.createElement('div');
+    s2Wrap.className = 'dock-select2';
+
+    const activeInList = activeDockResult
+        ? quickList.find((it) => it.smiles === activeDockResult.ligandSmiles)
+        : null;
+
+    const s2Trigger = document.createElement('button');
+    s2Trigger.type = 'button';
+    s2Trigger.className = `dock-select2-trigger${activeInList ? ' has-value' : ''}`;
+    s2Trigger.disabled = isDocking;
+    s2Trigger.setAttribute('aria-haspopup', 'listbox');
+    s2Trigger.setAttribute('aria-expanded', 'false');
+    s2Trigger.innerHTML = `
+        <span class="dock-select2-value">${escapeHtml(activeInList ? (activeInList.formula ? `${activeInList.label} · ${activeInList.formula}` : activeInList.label) : t('dockSelectPlaceholder'))}</span>
+        <svg class="dock-select2-caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+    `;
+
+    const s2Dropdown = document.createElement('div');
+    s2Dropdown.className = 'dock-select2-dropdown';
+    s2Dropdown.setAttribute('role', 'listbox');
+
+    const s2SearchWrap = document.createElement('div');
+    s2SearchWrap.className = 'dock-select2-search-wrap';
+
+    const s2Search = document.createElement('input');
+    s2Search.type = 'search';
+    s2Search.className = 'dock-select2-search';
+    s2Search.spellcheck = false;
+    s2Search.autocomplete = 'off';
+    s2Search.placeholder = t('dockSelectSearchPlaceholder');
+    s2SearchWrap.appendChild(s2Search);
+
+    const s2List = document.createElement('div');
+    s2List.className = 'dock-select2-list';
+
+    let s2Open = false;
+    let currentFiltered = quickList;
+
+    const closeS2 = () => {
+        if (!s2Open) return;
+        s2Open = false;
+        s2Wrap.classList.remove('open');
+        s2Trigger.setAttribute('aria-expanded', 'false');
+        if (activeDockSelect2Closer === closeS2) activeDockSelect2Closer = null;
+    };
+
+    const renderS2Options = (rawQuery = '') => {
+        const q = String(rawQuery || '').trim().toLowerCase();
+        currentFiltered = q
+            ? quickList.filter((it) =>
+                [it.label, it.altName, it.formula, it.smiles]
+                    .filter(Boolean)
+                    .some((v) => String(v).toLowerCase().includes(q))
+            )
+            : quickList;
+
+        s2List.innerHTML = '';
+        if (currentFiltered.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'dock-select2-empty';
+            empty.textContent = t('dockSelectNoMatch');
+            s2List.appendChild(empty);
+            return;
         }
-        chip.disabled = isDocking;
-        chip.title = `${item.label} (${item.smiles})`;
-        chip.textContent = item.formula ? `${item.label} · ${item.formula}` : item.label;
-        chip.addEventListener('click', () => {
-            runDockingRequest({ smiles: item.smiles, ligandName: item.label });
-        });
-        pickerList.appendChild(chip);
-    }
-    section.appendChild(pickerList);
+
+        for (const item of currentFiltered) {
+            const opt = document.createElement('button');
+            opt.type = 'button';
+            opt.className = 'dock-select2-option';
+            opt.setAttribute('role', 'option');
+            const isSel = activeDockResult && activeDockResult.ligandSmiles === item.smiles;
+            if (isSel) opt.classList.add('active');
+            opt.setAttribute('aria-selected', isSel ? 'true' : 'false');
+            opt.title = `${item.label} (${item.smiles})`;
+            opt.innerHTML = `
+                <div class="dock-select2-opt-head">
+                    <span class="dock-select2-opt-name">${escapeHtml(item.label)}</span>
+                    ${item.formula ? `<span class="dock-select2-opt-formula">${escapeHtml(item.formula)}</span>` : ''}
+                </div>
+                <div class="dock-select2-opt-smiles">${escapeHtml(item.smiles)}</div>
+            `;
+            opt.addEventListener('click', () => {
+                closeS2();
+                runDockingRequest({ smiles: item.smiles, ligandName: item.label });
+            });
+            s2List.appendChild(opt);
+        }
+    };
+
+    s2Trigger.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (s2Open) {
+            closeS2();
+        } else {
+            s2Open = true;
+            s2Wrap.classList.add('open');
+            s2Trigger.setAttribute('aria-expanded', 'true');
+            activeDockSelect2Closer = closeS2;
+            s2Search.value = '';
+            renderS2Options('');
+            setTimeout(() => s2Search.focus(), 10);
+        }
+    });
+
+    s2Dropdown.addEventListener('click', (e) => e.stopPropagation());
+    s2Search.addEventListener('input', () => renderS2Options(s2Search.value));
+    s2Search.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            closeS2();
+            s2Trigger.focus();
+        } else if (e.key === 'Enter' && currentFiltered.length > 0) {
+            e.preventDefault();
+            const first = currentFiltered[0];
+            closeS2();
+            runDockingRequest({ smiles: first.smiles, ligandName: first.label });
+        }
+    });
+
+    s2Dropdown.appendChild(s2SearchWrap);
+    s2Dropdown.appendChild(s2List);
+    s2Wrap.appendChild(s2Trigger);
+    s2Wrap.appendChild(s2Dropdown);
+    section.appendChild(s2Wrap);
 
     // 2a. Interactive Binding Site / Grid Box Selector (Target Residues + X/Y/Z + Box Size)
     const gbCard = document.createElement('div');
@@ -1644,6 +1808,39 @@ function renderProteinDockingTab(protein) {
             });
         });
 
+        const saveLigBtn = document.createElement('button');
+        saveLigBtn.type = 'button';
+        const ligAlreadySaved = isSmilesSavedInLibrary(res.ligandSmiles);
+        saveLigBtn.className = `dock-action-btn dock-save-lib-btn${ligAlreadySaved ? ' is-saved' : ''}`;
+        saveLigBtn.disabled = isDocking || isGuestMode();
+        saveLigBtn.title = isGuestMode()
+            ? t('saveToLibGuestDisabled')
+            : (ligAlreadySaved ? t('savedInLibraryTitle') : t('saveToLibraryTitle'));
+        saveLigBtn.setAttribute('aria-label', saveLigBtn.title);
+        saveLigBtn.innerHTML = `
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+                <polyline points="17 21 17 13 7 13 7 21"></polyline>
+                <polyline points="7 3 7 8 15 8"></polyline>
+            </svg>
+        `;
+        saveLigBtn.addEventListener('click', async () => {
+            if (!res.ligandSmiles || isGuestMode()) return;
+            saveLigBtn.disabled = true;
+            const ok = await saveMoleculeContextToLibrary({
+                smiles: res.ligandSmiles,
+                iupacName: res.ligandName || res.ligandSmiles,
+                name: res.ligandName || res.ligandSmiles,
+            });
+            saveLigBtn.disabled = isDocking || isGuestMode();
+            if (ok) {
+                activeDockNotice = { text: t('savedLigandToLibNotice', { name: res.ligandName || res.ligandSmiles }), isError: false };
+                if (activeProteinData && currentViewKind === 'protein') {
+                    renderProteinDockingTab(activeProteinData);
+                }
+            }
+        });
+
         const saveProfBtn = document.createElement('button');
         saveProfBtn.type = 'button';
         saveProfBtn.className = 'dock-action-btn';
@@ -1673,6 +1870,7 @@ function renderProteinDockingTab(protein) {
         actRow.appendChild(fullBtn);
         actRow.appendChild(aiBtn);
         actRow.appendChild(reDockBtn);
+        actRow.appendChild(saveLigBtn);
         actRow.appendChild(saveProfBtn);
         actRow.appendChild(clearBtn);
         card.appendChild(actRow);
@@ -2158,22 +2356,6 @@ async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName 
         };
 
         const data = await submitAndPollDockJob(body, `Docking · ${displayLabel}`);
-
-        // If user searched a brand new IUPAC ligand inside Docking tab, save it to database history too!
-        if (iupacQuery && data.ligandSmiles) {
-            try {
-                const parsed = parseSMILES(data.ligandSmiles);
-                const info = computeMoleculeInfo(parsed);
-                await saveSearchToHistory({
-                    smiles: data.ligandSmiles,
-                    iupacName: data.ligandName || iupacQuery,
-                    name: iupacQuery,
-                    info,
-                });
-            } catch {
-                // Non-fatal
-            }
-        }
 
         const hadPreviousDock = Boolean(activeDockResult);
         activeDockResult = data;
@@ -4302,7 +4484,7 @@ async function searchByIUPAC(rawQuery, { skipUrlSync = false, replaceUrl = false
             iupacName: resolved.iupacName || query,
             name: query,
             source: resolved.source,
-            recordHistory: true,
+            recordHistory: false,
             skipUrlSync,
             replaceUrl,
         });
@@ -4570,6 +4752,22 @@ async function restoreStateFromUrl({ isPopState = false } = {}) {
     }
 }
 
+saveActiveMolBtn?.addEventListener('click', async () => {
+    const ctx = getActiveEditableSmilesContext();
+    if (!ctx || isGuestMode()) return;
+    saveActiveMolBtn.disabled = true;
+    const ok = await saveMoleculeContextToLibrary({
+        smiles: ctx.smiles,
+        iupacName: ctx.name,
+        name: ctx.name,
+    });
+    saveActiveMolBtn.disabled = isGuestMode();
+    if (ok) {
+        saveActiveMolBtn.classList.add('is-saved', 'just-saved');
+        setTimeout(() => saveActiveMolBtn?.classList.remove('just-saved'), 1200);
+    }
+});
+
 editActiveSmilesBtn?.addEventListener('click', () => {
     openActiveSmilesInDraw();
 });
@@ -4765,6 +4963,9 @@ exportMenuBtn.addEventListener('click', (e) => {
 document.addEventListener('click', (e) => {
     if (!exportMenu.contains(e.target) && e.target !== exportMenuBtn) {
         closeExportMenu();
+    }
+    if (activeDockSelect2Closer) {
+        activeDockSelect2Closer();
     }
 });
 
