@@ -22,7 +22,7 @@ import { generate3DCoordinates } from './js/layout3d.js';
 import { PDB_CACHE_DIR, AMINO_ACIDS } from './proteinService.js';
 import { getProteinCache, getDockingCache, saveDockingCache } from './db.js';
 
-const DOCK_CACHE_SCHEMA_VERSION = 'v2';
+const DOCK_CACHE_SCHEMA_VERSION = 'v3';
 
 export function normalizeCustomGridBox(raw) {
     if (!raw || typeof raw !== 'object') return null;
@@ -307,11 +307,15 @@ export async function checkDockingTools() {
     return cachedToolsCheck;
 }
 
+const AROMATIC_RES = new Set(['PHE', 'TYR', 'TRP', 'HIS']);
+const BACKBONE_ATOMS = new Set(['N', 'CA', 'C', 'O', 'OXT']);
+
 function classifyProteinAtom(element, atomName, resName) {
     const el = element.toUpperCase();
     const vdwR = getElementData(el).vdwRadius || 1.7;
     const isPolar = el === 'N' || el === 'O';
     const isHydrophobic = (el === 'C' && atomName !== 'C' && atomName !== 'CA') || el === 'S';
+    const isAromatic = AROMATIC_RES.has(resName) && !BACKBONE_ATOMS.has(atomName) && atomName !== 'CB' && (el === 'C' || el === 'N');
 
     let charge = 0;
     if ((resName === 'ASP' && (atomName === 'OD1' || atomName === 'OD2')) ||
@@ -325,7 +329,7 @@ function classifyProteinAtom(element, atomName, resName) {
     const isDonor = el === 'N' || (el === 'O' && (atomName === 'OG' || atomName === 'OG1' || atomName === 'OH'));
     const isAcceptor = el === 'O' || (el === 'N' && (resName === 'HIS'));
 
-    return { vdwR, isPolar, isHydrophobic, isDonor, isAcceptor, charge };
+    return { vdwR, isPolar, isHydrophobic, isAromatic, isDonor, isAcceptor, charge };
 }
 
 /**
@@ -705,9 +709,19 @@ export function prepareLigandForDocking(smiles) {
         }).length;
 
         const isPolar = el === 'N' || el === 'O';
-        const isHydrophobic = (el === 'C' && heteroNeighbors === 0) || el === 'Cl' || el === 'Br' || el === 'I' || el === 'F' || el === 'S';
+        const heavyDeg = nbs.filter((e) => mol3d.atoms[e.to].element !== 'H').length;
+        const hasDoubleO = nbs.some((e) => e.bond.order === 2 && (mol3d.atoms[e.to].element === 'O' || mol3d.atoms[e.to].element === 'S'));
+        const isAromaticC = el === 'C' && Boolean(a.isAromatic) && !hasDoubleO;
+        // Include aliphatic sp3 C with <= 1 heteroatom neighbor (e.g. N-CH3, O-CH3, C-CH2-N) & non-carbonyl aromatic C (e.g. purines/indoles)
+        const isAliphaticHydrophobicC = el === 'C' && !hasDoubleO && (
+            heteroNeighbors === 0 || (a.hybridization === 'sp3' && hasH && heteroNeighbors <= 1)
+        );
+        const isHydrophobic = isAromaticC || isAliphaticHydrophobicC || el === 'Cl' || el === 'Br' || el === 'I' || el === 'F' || el === 'S';
+        const isAromatic = Boolean(a.isAromatic) && !hasDoubleO && (el === 'C' || el === 'N' || el === 'S');
         const isDonor = isPolar && hasH;
-        const isAcceptor = el === 'O' || (el === 'N' && a.charge <= 0);
+        // Planar sp2/aromatic tertiary N (e.g. amide N-Me or methylated purine N1/N3/N7) has delocalized lone pair -> not an H-bond acceptor
+        const isDelocalizedTertiaryN = el === 'N' && (a.isAromatic || a.hybridization === 'sp2') && heavyDeg >= 3;
+        const isAcceptor = el === 'O' || (el === 'N' && a.charge <= 0 && !isDelocalizedTertiaryN);
 
         // Physiological charge at pH 7.4: aliphatic sp3 amine N tends to be +1; carboxylic acid O tends to be -1
         let physCharge = a.charge || 0;
@@ -728,6 +742,7 @@ export function prepareLigandForDocking(smiles) {
             vdwR: getElementData(el).vdwRadius || 1.7,
             isPolar,
             isHydrophobic,
+            isAromatic,
             isDonor,
             isAcceptor,
             charge: physCharge,
@@ -837,7 +852,7 @@ function scoreLigandPose(ligHeavy, coords, pocketGrid, rotBonds) {
 function analyzePoseInteractions(ligand, coords, pocketGrid) {
     const interactions = [];
     const residueMap = new Map();
-    const seenPairs = new Set();
+    const seenPairs = new Map();
 
     for (let i = 0; i < ligand.heavyAtoms.length; i++) {
         const la = ligand.heavyAtoms[i];
@@ -874,6 +889,8 @@ function analyzePoseInteractions(ligand, coords, pocketGrid) {
                 interactionType = 'salt-bridge';
             } else if (((la.isDonor && pa.isAcceptor) || (la.isAcceptor && pa.isDonor)) && dist <= 3.55) {
                 interactionType = 'hbond';
+            } else if (la.isAromatic && pa.isAromatic && dist <= 4.4) {
+                interactionType = 'pi-stacking';
             } else if (la.isHydrophobic && pa.isHydrophobic && dist <= 4.0) {
                 interactionType = 'hydrophobic';
             }
@@ -881,8 +898,9 @@ function analyzePoseInteractions(ligand, coords, pocketGrid) {
             if (interactionType) {
                 rec.types.add(interactionType);
                 const pairKey = `${interactionType}:${resKey}`;
-                if (!seenPairs.has(pairKey)) {
-                    seenPairs.add(pairKey);
+                const existingIdx = seenPairs.get(pairKey);
+                if (existingIdx === undefined) {
+                    seenPairs.set(pairKey, interactions.length);
                     interactions.push({
                         type: interactionType,
                         distance: Number(dist.toFixed(2)),
@@ -892,16 +910,32 @@ function analyzePoseInteractions(ligand, coords, pocketGrid) {
                         from: { x: Number(lx.toFixed(3)), y: Number(ly.toFixed(3)), z: Number(lz.toFixed(3)) },
                         to: { x: Number(pa.x.toFixed(3)), y: Number(pa.y.toFixed(3)), z: Number(pa.z.toFixed(3)) },
                     });
+                } else if (dist < interactions[existingIdx].distance) {
+                    // Keep closest atom contact for this residue & interaction type
+                    interactions[existingIdx] = {
+                        type: interactionType,
+                        distance: Number(dist.toFixed(2)),
+                        residueLabel: `${pa.resName}${pa.resSeq}`,
+                        chainId: pa.chainId,
+                        atomName: pa.atomName,
+                        from: { x: Number(lx.toFixed(3)), y: Number(ly.toFixed(3)), z: Number(lz.toFixed(3)) },
+                        to: { x: Number(pa.x.toFixed(3)), y: Number(pa.y.toFixed(3)), z: Number(pa.z.toFixed(3)) },
+                    };
                 }
             }
         }
     }
 
-    // Prioritize salt bridges & H-bonds, limit hydrophobic clutter to top 8
+    // Prioritize salt bridges, H-bonds & pi-stacking; suppress duplicate hydrophobic on residues already marked pi-stacking
     const salt = interactions.filter((x) => x.type === 'salt-bridge').sort((a, b) => a.distance - b.distance);
     const hbonds = interactions.filter((x) => x.type === 'hbond').sort((a, b) => a.distance - b.distance).slice(0, 8);
-    const hydro = interactions.filter((x) => x.type === 'hydrophobic').sort((a, b) => a.distance - b.distance).slice(0, 8);
-    const finalInteractions = [...salt, ...hbonds, ...hydro];
+    const piStack = interactions.filter((x) => x.type === 'pi-stacking').sort((a, b) => a.distance - b.distance).slice(0, 6);
+    const piResidueKeys = new Set(piStack.map((x) => `${x.chainId}:${x.residueLabel}`));
+    const hydro = interactions
+        .filter((x) => x.type === 'hydrophobic' && !piResidueKeys.has(`${x.chainId}:${x.residueLabel}`))
+        .sort((a, b) => a.distance - b.distance)
+        .slice(0, 8);
+    const finalInteractions = [...salt, ...hbonds, ...piStack, ...hydro];
 
     const contactResidues = Array.from(residueMap.values())
         .map((r) => ({
@@ -926,6 +960,7 @@ function analyzePoseInteractions(ligand, coords, pocketGrid) {
         counts: {
             hbond: hbonds.length,
             saltBridge: salt.length,
+            piStacking: piStack.length,
             hydrophobic: hydro.length,
         },
     };

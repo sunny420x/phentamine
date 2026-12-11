@@ -1634,9 +1634,9 @@ function renderProteinDockingTab(protein) {
             const pBtn = document.createElement('button');
             pBtn.type = 'button';
             pBtn.className = `dock-pose-btn${idx === activeDockPoseIdx ? ' active' : ''}`;
-            const c = pose.counts || { hbond: 0, saltBridge: 0, hydrophobic: 0 };
+            const c = pose.counts || { hbond: 0, saltBridge: 0, piStacking: 0, hydrophobic: 0 };
             pBtn.innerHTML = `
-                <span>Pose #${pose.rank} · H:${c.hbond} S:${c.saltBridge} Φ:${c.hydrophobic}</span>
+                <span>Pose #${pose.rank} · H:${c.hbond} S:${c.saltBridge} π:${c.piStacking || 0} Φ:${c.hydrophobic}</span>
                 <span class="dock-pose-score">${pose.score.toFixed(2)}</span>
             `;
             pBtn.addEventListener('click', () => {
@@ -1661,6 +1661,7 @@ function renderProteinDockingTab(protein) {
             const typeMap = {
                 hbond: { label: 'H-Bond', cls: 'dock-tag-hbond' },
                 'salt-bridge': { label: 'Salt Bridge', cls: 'dock-tag-salt' },
+                'pi-stacking': { label: 'π-Stacking', cls: 'dock-tag-pistack' },
                 hydrophobic: { label: 'Hydrophobic', cls: 'dock-tag-hydro' },
             };
             for (const inter of activePose.interactions.slice(0, 10)) {
@@ -1686,7 +1687,7 @@ function renderProteinDockingTab(protein) {
     }
 
     receptorList.appendChild(section);
-    rightPanelFooter.innerHTML = `<span class="dock-tag-hbond">${t('dockFooterHbond')}</span><span class="dock-tag-salt">${t('dockFooterSalt')}</span><span class="dock-tag-hydro">${t('dockFooterHydro')}</span>`;
+    rightPanelFooter.innerHTML = `<span class="dock-tag-hbond">${t('dockFooterHbond')}</span><span class="dock-tag-salt">${t('dockFooterSalt')}</span><span class="dock-tag-pistack">${t('dockFooterPiStack')}</span><span class="dock-tag-hydro">${t('dockFooterHydro')}</span>`;
 }
 
 function syncReceptorPanelToastClearance() {
@@ -2220,7 +2221,7 @@ function renderScreeningLeaderboard() {
                 <div class="screening-bar-fill${rankCls}" style="width:${barPct}%"></div>
             </div>
             <div class="screening-row-sub">
-                <span>H:${counts.hbond} S:${counts.saltBridge} Φ:${counts.hydrophobic}</span>
+                <span>H:${counts.hbond} S:${counts.saltBridge} π:${counts.piStacking || 0} Φ:${counts.hydrophobic}</span>
                 <span>${escapeHtml(topRes || 'pocket')}</span>
             </div>
         `;
@@ -2550,7 +2551,7 @@ function renderProteinSummaryTab(protein) {
     ctxPills.innerHTML = `
         <span class="protein-meta-pill">${escapeHtml(activeDockResult.ligandName)}</span>
         <span class="protein-meta-pill">Pose #${activePose.rank} (${activePose.score.toFixed(2)})</span>
-        <span class="protein-meta-pill">H:${counts.hbond} S:${counts.saltBridge} Φ:${counts.hydrophobic}</span>
+        <span class="protein-meta-pill">H:${counts.hbond} S:${counts.saltBridge} π:${counts.piStacking || 0} Φ:${counts.hydrophobic}</span>
     `;
     section.appendChild(ctxPills);
 

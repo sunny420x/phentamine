@@ -110,6 +110,7 @@ html, body {
 }
 .atom-label.pocket-hbond       { border-color: rgba(56, 189, 248, 0.85); color: #bae6fd; }
 .atom-label.pocket-salt-bridge { border-color: rgba(244, 114, 182, 0.85); color: #fbcfe8; }
+.atom-label.pocket-pi-stacking  { border-color: rgba(167, 139, 250, 0.88); color: #ddd6fe; }
 .atom-label.pocket-hydrophobic { border-color: rgba(245, 158, 11, 0.85); color: #fde68a; }
 .atom-label.gridbox-res-label { border-color: rgba(245, 158, 11, 0.92); color: #fef3c7; background: rgba(120, 53, 15, 0.88); }
 
@@ -2229,6 +2230,7 @@ html, body {
 
 .dock-tag-hbond { color: #38bdf8; }
 .dock-tag-salt  { color: #f472b6; }
+.dock-tag-pistack { color: #a78bfa; }
 .dock-tag-hydro { color: #f59e0b; }
 
 .dock-disclaimer {
@@ -4409,6 +4411,7 @@ html, body {
 
 :root[data-theme="light"] .dock-tag-hbond { color: #0284c7; }
 :root[data-theme="light"] .dock-tag-salt { color: #db2777; }
+:root[data-theme="light"] .dock-tag-pistack { color: #6d28d9; }
 :root[data-theme="light"] .dock-tag-hydro { color: #d97706; }
 
 :root[data-theme="light"] .aa-hydrophobic { color: #2563eb; }
@@ -4430,6 +4433,7 @@ html, body {
 :root[data-theme="light"] .atom-label.atom-el-f { color: #15803d; border-color: rgba(22, 163, 74, 0.6); }
 :root[data-theme="light"] .atom-label.pocket-hbond { color: #0369a1; }
 :root[data-theme="light"] .atom-label.pocket-salt-bridge { color: #be185d; }
+:root[data-theme="light"] .atom-label.pocket-pi-stacking { color: #6d28d9; border-color: rgba(124, 58, 237, 0.65); }
 :root[data-theme="light"] .atom-label.pocket-hydrophobic { color: #b45309; }
 
 /* Draw page (/draw) crisp paper-white canvas & bold element buttons in Light Theme */

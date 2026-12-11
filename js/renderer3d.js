@@ -716,6 +716,7 @@ export class MoleculeRenderer3D {
         const interactionColors = {
             hbond: 0x38bdf8,
             'salt-bridge': 0xf472b6,
+            'pi-stacking': 0xa78bfa,
             hydrophobic: 0xf59e0b,
         };
 

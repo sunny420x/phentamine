@@ -131,7 +131,7 @@ export function buildDockingSummaryPrompt({ protein = {}, ligand = {}, docking =
     const isThai = lang === 'th';
     const interactions = Array.isArray(pose.interactions) ? pose.interactions : [];
     const contactResidues = Array.isArray(pose.contactResidues) ? pose.contactResidues : [];
-    const counts = pose.counts || { hbond: 0, saltBridge: 0, hydrophobic: 0 };
+    const counts = pose.counts || { hbond: 0, saltBridge: 0, piStacking: 0, hydrophobic: 0 };
 
     const interactionsBlock = interactions.length > 0
         ? interactions
@@ -184,7 +184,7 @@ export function buildDockingSummaryPrompt({ protein = {}, ligand = {}, docking =
         `- Binding Pocket Detection: ${docking.pocketSource || 'Auto'}`,
         `- Selected Pose: Pose #${pose.rank || 1}`,
         `- Predicted Score: ${pose.score !== undefined ? `${pose.score} ${pose.unit || 'kcal/mol'}` : 'N/A'}`,
-        `- Interaction Counts: ${counts.hbond || 0} H-Bond(s), ${counts.saltBridge || 0} Salt Bridge(s), ${counts.hydrophobic || 0} Hydrophobic contact(s)`,
+        `- Interaction Counts: ${counts.hbond || 0} H-Bond(s), ${counts.saltBridge || 0} Salt Bridge(s), ${counts.piStacking || 0} Pi-Stacking contact(s), ${counts.hydrophobic || 0} Hydrophobic contact(s)`,
         '',
         '=== DETECTED POCKET INTERACTIONS ===',
         interactionsBlock,
