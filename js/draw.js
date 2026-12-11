@@ -2323,14 +2323,30 @@ canvas.addEventListener('pointerleave', () => {
 
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-// Ctrl (or Cmd / trackpad pinch) + Mouse Wheel zooms ONLY the drawing canvas around cursor
+// Mouse Wheel controls on the drawing canvas:
+// - Wheel alone: zoom in/out around cursor
+// - Ctrl + Wheel: pan image horizontally (wheel up -> left, wheel down -> right)
+// - Alt + Wheel: pan image vertically (wheel up -> up, wheel down -> down)
 canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const unitScale = e.deltaMode === 1 ? 24 : e.deltaMode === 2 ? 200 : 1;
+    const rawDelta = (e.deltaY !== 0 ? e.deltaY : e.deltaX) * unitScale;
+    if (!rawDelta) return;
+
     if (e.ctrlKey || e.metaKey) {
-        e.preventDefault();
-        const s = getScreenCoords(e);
-        const factor = Math.exp(-e.deltaY * 0.0025);
-        zoomByFactor(factor, s.x, s.y);
+        viewPanX += rawDelta * 0.7;
+        draw();
+        return;
     }
+    if (e.altKey) {
+        viewPanY += rawDelta * 0.7;
+        draw();
+        return;
+    }
+
+    const s = getScreenCoords(e);
+    const factor = Math.exp(-rawDelta * 0.0022);
+    zoomByFactor(factor, s.x, s.y);
 }, { passive: false });
 
 zoomInBtn?.addEventListener('click', () => zoomByFactor(1.18));
