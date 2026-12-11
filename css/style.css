@@ -5310,3 +5310,173 @@ html, body {
 :root[data-theme="light"] .save-profile-preview-meta {
     color: #64748b;
 }
+
+/* ==========================================================================
+   AI Summary: User Gemini API Key Card (localStorage)
+   ========================================================================== */
+
+.ai-user-key-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.ai-user-key-input-wrap {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+}
+
+.ai-user-key-input {
+    width: 100%;
+    height: 32px;
+    padding: 0 30px 0 9px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(15, 23, 42, 0.7);
+    color: #f8fafc;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    outline: none;
+    transition: border-color 0.15s ease;
+}
+
+.ai-user-key-input:focus {
+    border-color: #38bdf8;
+}
+
+.ai-user-key-toggle {
+    position: absolute;
+    right: 3px;
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #94a3b8;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.ai-user-key-toggle:hover,
+.ai-user-key-toggle[aria-pressed="true"] {
+    color: #38bdf8;
+    background: rgba(56, 189, 248, 0.12);
+}
+
+.ai-user-key-toggle svg {
+    width: 14px;
+    height: 14px;
+}
+
+.ai-user-key-btn {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(56, 189, 248, 0.42);
+    background: rgba(56, 189, 248, 0.15);
+    color: #bae6fd;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background 0.14s ease, border-color 0.14s ease;
+}
+
+.ai-user-key-btn:hover:not(:disabled) {
+    background: rgba(56, 189, 248, 0.26);
+    border-color: rgba(56, 189, 248, 0.68);
+}
+
+.ai-user-key-btn.clear {
+    border-color: rgba(148, 163, 184, 0.3);
+    background: rgba(30, 41, 59, 0.55);
+    color: #cbd5e1;
+}
+
+.ai-user-key-btn.clear:hover:not(:disabled) {
+    border-color: rgba(248, 113, 113, 0.5);
+    background: rgba(239, 68, 68, 0.15);
+    color: #fca5a5;
+}
+
+.ai-user-key-note {
+    font-size: 10.5px;
+    line-height: 1.45;
+    color: #94a3b8;
+}
+
+.ai-user-key-note code {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: rgba(148, 163, 184, 0.15);
+    color: #e2e8f0;
+}
+
+.ai-user-key-whitelist-note {
+    font-size: 10.5px;
+    line-height: 1.45;
+    color: #6ee7b7;
+}
+
+:root[data-theme="light"] .ai-user-key-input {
+    background: #ffffff;
+    border-color: rgba(15, 23, 42, 0.2);
+    color: #0f172a;
+}
+
+:root[data-theme="light"] .ai-user-key-input:focus {
+    border-color: #0284c7;
+}
+
+:root[data-theme="light"] .ai-user-key-toggle {
+    color: #64748b;
+}
+
+:root[data-theme="light"] .ai-user-key-toggle:hover,
+:root[data-theme="light"] .ai-user-key-toggle[aria-pressed="true"] {
+    color: #0284c7;
+    background: rgba(2, 132, 199, 0.1);
+}
+
+:root[data-theme="light"] .ai-user-key-btn {
+    background: rgba(2, 132, 199, 0.12);
+    border-color: rgba(2, 132, 199, 0.38);
+    color: #0369a1;
+}
+
+:root[data-theme="light"] .ai-user-key-btn:hover:not(:disabled) {
+    background: rgba(2, 132, 199, 0.2);
+    border-color: rgba(2, 132, 199, 0.6);
+}
+
+:root[data-theme="light"] .ai-user-key-btn.clear {
+    background: rgba(241, 245, 249, 0.9);
+    border-color: rgba(15, 23, 42, 0.16);
+    color: #475569;
+}
+
+:root[data-theme="light"] .ai-user-key-btn.clear:hover:not(:disabled) {
+    background: rgba(239, 68, 68, 0.1);
+    border-color: rgba(220, 38, 38, 0.35);
+    color: #b91c1c;
+}
+
+:root[data-theme="light"] .ai-user-key-note {
+    color: #64748b;
+}
+
+:root[data-theme="light"] .ai-user-key-note code {
+    background: rgba(15, 23, 42, 0.08);
+    color: #0f172a;
+}
+
+:root[data-theme="light"] .ai-user-key-whitelist-note {
+    color: #047857;
+}

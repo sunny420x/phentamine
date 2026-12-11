@@ -34,6 +34,7 @@ import {
     getDockingProfile,
     renameDockingProfile,
     deleteDockingProfile,
+    isWorkspaceWhitelisted,
 } from './db.js';
 import { computeMoleculeInfo } from './js/chemistry.js';
 import {
@@ -62,6 +63,7 @@ import {
     runBatchMolecularDocking,
 } from './dockingService.js';
 import {
+    getGeminiApiKey,
     fetchAvailableGeminiModels,
     buildDockingSummaryPrompt,
     generateDockingAISummary,
@@ -825,10 +827,50 @@ export function createApp() {
     });
 
     // --- Gemini AI Pocket Interaction Summary API ---
+    // Server .env GEMINI_API_KEY is ONLY allowed when the active passphrase is in the `whitelist` table.
+    // All other users (including Guest) can supply their own Gemini API key via X-Gemini-Api-Key header (stored locally in browser localStorage).
+
+    async function resolveGeminiKeyAccess(req) {
+        const userApiKey = typeof req.headers['x-gemini-api-key'] === 'string'
+            ? req.headers['x-gemini-api-key'].trim().slice(0, 256)
+            : '';
+        const ws = getRequestWorkspace(req);
+        let whitelisted = false;
+        if (!ws.isGuest) {
+            try {
+                whitelisted = await isWorkspaceWhitelisted(ws.key);
+            } catch (err) {
+                console.warn('[DB] Whitelist check failed:', err.message);
+            }
+        }
+        const envKey = getGeminiApiKey();
+        const serverEnvConfigured = Boolean(envKey && envKey !== 'your_gemini_api_key_here');
+        const canUseServerKey = Boolean(whitelisted && serverEnvConfigured);
+        const keySource = userApiKey
+            ? 'user'
+            : (canUseServerKey ? 'server' : 'none');
+
+        return {
+            userApiKey,
+            whitelisted,
+            canUseServerKey,
+            keySource,
+        };
+    }
 
     app.get('/api/ai/models', async (req, res) => {
+        const access = await resolveGeminiKeyAccess(req);
+        const payload = await fetchAvailableGeminiModels({
+            apiKey: access.userApiKey || null,
+            allowEnvKey: access.canUseServerKey,
+        });
         res.set('Cache-Control', 'no-store');
-        res.json(await fetchAvailableGeminiModels());
+        res.json({
+            ...payload,
+            keySource: access.keySource,
+            whitelisted: access.whitelisted,
+            canUseServerKey: access.canUseServerKey,
+        });
     });
 
     app.post('/api/dock/summary', async (req, res) => {
@@ -846,10 +888,29 @@ export function createApp() {
             return res.json({ prompt });
         }
 
+        const access = await resolveGeminiKeyAccess(req);
+        if (access.keySource === 'none') {
+            return res.status(403).json({
+                error: safeLang === 'th'
+                    ? 'กรุณากรอก Gemini API Key ของคุณเองในช่องด้านบน (เก็บไว้ใน localStorage ของเครื่องคุณเท่านั้น) หรือเข้าใช้งานด้วย Passphrase ที่อยู่ใน Whitelist'
+                    : 'Please enter your own Gemini API key above (stored locally in your browser localStorage) or sign in with a whitelisted passphrase.',
+                code: 'GEMINI_KEY_REQUIRED',
+            });
+        }
+
         try {
-            const result = await generateDockingAISummary({ model, protein, ligand, docking, pose, lang: safeLang });
+            const result = await generateDockingAISummary({
+                model,
+                protein,
+                ligand,
+                docking,
+                pose,
+                lang: safeLang,
+                apiKey: access.userApiKey || null,
+                allowEnvKey: access.canUseServerKey,
+            });
             res.set('Cache-Control', 'no-store');
-            return res.json(result);
+            return res.json({ ...result, keySource: access.keySource });
         } catch (err) {
             const status = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
             return res.status(status).json({

@@ -231,6 +231,20 @@ export const MIGRATIONS = [
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
         ],
     },
+    {
+        version: 9,
+        name: '009_create_whitelist',
+        statements: [
+            `CREATE TABLE IF NOT EXISTS whitelist (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                passphrase VARCHAR(255) NOT NULL,
+                note VARCHAR(255) NULL,
+                created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+                PRIMARY KEY (id),
+                UNIQUE KEY uq_whitelist_passphrase (passphrase)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+        ],
+    },
 ];
 
 function computeMigrationChecksum(migration) {

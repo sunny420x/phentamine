@@ -50,16 +50,19 @@ export function getGeminiApiKey() {
     return (process.env.GEMINI_API_KEY || '').trim();
 }
 
-export async function fetchAvailableGeminiModels() {
-    const apiKey = getGeminiApiKey();
-    const configured = Boolean(apiKey && apiKey !== 'your_gemini_api_key_here');
+export async function fetchAvailableGeminiModels({ apiKey = null, allowEnvKey = false } = {}) {
+    const cleanUserKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+    const envKey = allowEnvKey ? getGeminiApiKey() : '';
+    const effectiveKey = cleanUserKey || envKey;
+    const usingServerKey = !cleanUserKey && Boolean(envKey);
+    const configured = Boolean(effectiveKey && effectiveKey !== 'your_gemini_api_key_here');
     const defaultModel = process.env.GEMINI_DEFAULT_MODEL || GEMINI_MODELS[0].id;
 
     if (!configured) {
         return { configured: false, defaultModel, models: GEMINI_MODELS, live: false };
     }
 
-    if (cachedLiveModels && (Date.now() - cachedLiveModelsAt) < LIVE_MODELS_TTL_MS) {
+    if (usingServerKey && cachedLiveModels && (Date.now() - cachedLiveModelsAt) < LIVE_MODELS_TTL_MS) {
         const chosenDefault = cachedLiveModels.some((m) => m.id === defaultModel)
             ? defaultModel
             : cachedLiveModels[0].id;
@@ -70,7 +73,7 @@ export async function fetchAvailableGeminiModels() {
         const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=100', {
             headers: {
                 Accept: 'application/json',
-                'x-goog-api-key': apiKey,
+                'x-goog-api-key': effectiveKey,
             },
             signal: AbortSignal.timeout(6000),
         });
@@ -108,8 +111,10 @@ export async function fetchAvailableGeminiModels() {
             });
 
         if (liveModels.length > 0) {
-            cachedLiveModels = liveModels;
-            cachedLiveModelsAt = Date.now();
+            if (usingServerKey) {
+                cachedLiveModels = liveModels;
+                cachedLiveModelsAt = Date.now();
+            }
             // Prefer newest ranked live model if configured default is legacy 2.5-flash or missing
             const preferredDefault = (defaultModel && defaultModel !== 'gemini-2.5-flash' && liveModels.some((m) => m.id === defaultModel))
                 ? defaultModel
@@ -276,11 +281,21 @@ export function cleanLatexFormatting(text) {
 /**
  * Calls the Gemini REST API with the pre-built docking interaction summary prompt.
  */
-export async function generateDockingAISummary({ model, protein, ligand, docking, pose, lang = 'en' }) {
-    const apiKey = getGeminiApiKey();
-    if (!apiKey || apiKey === 'your_gemini_api_key_here') {
-        const err = new Error('GEMINI_API_KEY is not configured. Please add your key to .env and try again.');
-        err.statusCode = 400;
+export async function generateDockingAISummary({
+    model,
+    protein,
+    ligand,
+    docking,
+    pose,
+    lang = 'en',
+    apiKey = null,
+    allowEnvKey = false,
+}) {
+    const cleanUserKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+    const effectiveKey = cleanUserKey || (allowEnvKey ? getGeminiApiKey() : '');
+    if (!effectiveKey || effectiveKey === 'your_gemini_api_key_here') {
+        const err = new Error('Please enter your own Gemini API key above (stored locally in your browser localStorage) or use a whitelisted passphrase.');
+        err.statusCode = 403;
         throw err;
     }
 
@@ -298,7 +313,7 @@ export async function generateDockingAISummary({ model, protein, ligand, docking
         method: 'POST',
         headers: {
             'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
+            'x-goog-api-key': effectiveKey,
         },
         body: JSON.stringify({
             contents: [{ role: 'user', parts: [{ text: prompt }] }],

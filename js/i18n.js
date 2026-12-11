@@ -384,6 +384,16 @@ export const TRANSLATIONS = {
         renameProfilePrompt: 'Enter a new name for this docking profile:',
         profileLigandCount: '{count} ligands',
         profileLigandCountOne: '1 ligand',
+        aiUserKeyTitle: 'Your Gemini API Key',
+        aiUserKeyPlaceholder: 'Paste your Gemini API Key (AIza...)',
+        aiUserKeySave: 'Save',
+        aiUserKeyClear: 'Clear',
+        aiUserKeyBadgeUser: 'Personal Key',
+        aiUserKeyBadgeWhitelist: 'Whitelist (.env)',
+        aiUserKeyBadgeMissing: 'Key Required',
+        aiUserKeyPrivacyNote: 'Stored only on your device in localStorage ("pentamine_gemini_api_key"). Never saved to the server database.',
+        aiUserKeyWhitelistNote: 'Your passphrase is in the whitelist — server .env key is ready automatically (optional to enter your own key above).',
+        aiUserKeySavedNotice: 'Saved to localStorage ("pentamine_gemini_api_key").',
     },
 
     th: {
@@ -762,6 +772,16 @@ export const TRANSLATIONS = {
         renameProfilePrompt: 'ตั้งชื่อใหม่สำหรับแฟ้มผล Dock นี้:',
         profileLigandCount: '{count} ลิแกนด์',
         profileLigandCountOne: '1 ลิแกนด์',
+        aiUserKeyTitle: 'Gemini API Key ของคุณ',
+        aiUserKeyPlaceholder: 'วาง Gemini API Key ของคุณ (AIza...)',
+        aiUserKeySave: 'บันทึก',
+        aiUserKeyClear: 'ล้าง',
+        aiUserKeyBadgeUser: 'ใช้คีย์ส่วนตัว',
+        aiUserKeyBadgeWhitelist: 'Whitelist (.env)',
+        aiUserKeyBadgeMissing: 'ต้องใส่ API Key',
+        aiUserKeyPrivacyNote: 'API Key ของคุณจะถูกเก็บไว้ในเครื่องของคุณเองเท่านั้นใน localStorage ชื่อ "pentamine_gemini_api_key" (ไม่บันทึกลงฐานข้อมูลของเซิร์ฟเวอร์)',
+        aiUserKeyWhitelistNote: 'Passphrase ของคุณอยู่ใน Whitelist — สามารถใช้คีย์จาก .env ของเซิร์ฟเวอร์ได้ทันที (หรือใส่คีย์ส่วนตัวด้านบนแทนได้)',
+        aiUserKeySavedNotice: 'บันทึกคีย์ลง localStorage ("pentamine_gemini_api_key") แล้ว',
     },
 };
 

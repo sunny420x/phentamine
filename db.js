@@ -877,3 +877,23 @@ export async function deleteDockingProfile(id, workspaceKey = GUEST_WORKSPACE_KE
     );
     return Number(result.affectedRows || 0) > 0;
 }
+
+// --- Gemini .env API Key Whitelist (Checked per Passphrase Workspace) ---
+
+/**
+ * Checks whether a workspaceKey (64-hex SHA-256 hash) matches any entry in the `whitelist` table.
+ * Supports BOTH plain passphrases inserted directly via SQL client AND pre-hashed 64-hex SHA-256 strings.
+ */
+export async function isWorkspaceWhitelisted(workspaceKey) {
+    const wsKey = normalizeWorkspaceKey(workspaceKey);
+    if (wsKey === GUEST_WORKSPACE_KEY) return false;
+    const db = await getPool();
+    const [rows] = await db.query('SELECT passphrase FROM whitelist');
+    for (const row of rows) {
+        const raw = typeof row?.passphrase === 'string' ? row.passphrase.trim() : '';
+        if (!raw) continue;
+        if (raw.toLowerCase() === wsKey) return true;
+        if (deriveWorkspaceKeyFromPassphrase(raw) === wsKey) return true;
+    }
+    return false;
+}
