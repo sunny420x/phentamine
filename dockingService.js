@@ -22,7 +22,8 @@ import { generate3DCoordinates } from './js/layout3d.js';
 import { PDB_CACHE_DIR, AMINO_ACIDS } from './proteinService.js';
 import { getProteinCache, getDockingCache, saveDockingCache } from './db.js';
 
-const DOCK_CACHE_SCHEMA_VERSION = 'v3';
+const DOCK_CACHE_SCHEMA_VERSION = 'v4';
+const RECEPTOR_PDBQT_CACHE_TAG = 'clean_v2';
 
 export function normalizeCustomGridBox(raw) {
     if (!raw || typeof raw !== 'object') return null;
@@ -1365,14 +1366,65 @@ export function parseVinaOutputPdbqt(pdbqtText, ligand, centerOffset, pocketGrid
     return poses;
 }
 
-async function ensureReceptorPdbqt(pdbPath, seqHash, tmpDir) {
-    if (seqHash) {
-        const cachedPdbqt = path.join(PDB_CACHE_DIR, `${seqHash}.pdbqt`);
-        if (fs.existsSync(cachedPdbqt) && fs.statSync(cachedPdbqt).size > 0) {
-            return cachedPdbqt;
+/**
+ * Strips co-crystallized ligands (HETATM), crystallographic waters, lipids, detergents,
+ * alternate conformers, and extra models so the binding pocket is completely open
+ * before converting the receptor to PDBQT for AutoDock Vina.
+ */
+export function prepareCleanReceptorPdb(pdbText) {
+    const lines = String(pdbText || '').split(/\r?\n/);
+    const clean = [];
+    for (const line of lines) {
+        if (line.startsWith('ENDMDL')) break;
+        if (line.startsWith('TER')) {
+            clean.push('TER');
+            continue;
         }
-        const tempOut = path.join(tmpDir, 'receptor.pdbqt');
-        await execFileAsync('obabel', ['-ipdb', pdbPath, '-opdbqt', '-O', tempOut, '-xr'], { timeout: 25000 });
+        if (!line.startsWith('ATOM  ')) continue;
+
+        // Keep only primary conformer (blank or 'A') to avoid ghost overlapping side-chains
+        const altLoc = line[16];
+        if (altLoc && altLoc !== ' ' && altLoc !== 'A') continue;
+
+        // Drop pre-existing H/D atoms so Open Babel builds clean pH 7.4 polar hydrogens
+        const atomName = line.slice(12, 16).trim();
+        let el = line.slice(76, 78).trim();
+        if (!el) el = atomName.replace(/[^A-Za-z]/g, '')[0] || 'C';
+        const elUp = el.toUpperCase();
+        if (elUp === 'H' || elUp === 'D') continue;
+
+        const normalized = altLoc === 'A'
+            ? `${line.slice(0, 16)} ${line.slice(17)}`
+            : line;
+        clean.push(normalized);
+    }
+    clean.push('END');
+    return `${clean.join('\n')}\n`;
+}
+
+/**
+ * Converts a cleaned protein-only PDB to PDBQT (with pH 7.4 polar hydrogens for Vina H-bonding)
+ * and caches it on disk under `<seqHash>.clean_v2.pdbqt` so co-ligands & waters never plug the pocket.
+ */
+async function ensureReceptorPdbqt(pdbPath, seqHash, tmpDir) {
+    const cachedPdbqt = seqHash ? path.join(PDB_CACHE_DIR, `${seqHash}.${RECEPTOR_PDBQT_CACHE_TAG}.pdbqt`) : null;
+    if (cachedPdbqt && fs.existsSync(cachedPdbqt) && fs.statSync(cachedPdbqt).size > 0) {
+        return cachedPdbqt;
+    }
+
+    const rawPdb = fs.readFileSync(pdbPath, 'utf8');
+    const cleanPdbPath = path.join(tmpDir, 'receptor_clean.pdb');
+    fs.writeFileSync(cleanPdbPath, prepareCleanReceptorPdb(rawPdb), 'utf8');
+
+    const tempOut = path.join(tmpDir, 'receptor.pdbqt');
+    try {
+        await execFileAsync('obabel', ['-ipdb', cleanPdbPath, '-opdbqt', '-O', tempOut, '-xr', '-p', '7.4'], { timeout: 30000 });
+    } catch {
+        // Fallback if a non-standard residue fails pH protonation
+        await execFileAsync('obabel', ['-ipdb', cleanPdbPath, '-opdbqt', '-O', tempOut, '-xr', '-h'], { timeout: 30000 });
+    }
+
+    if (cachedPdbqt) {
         try {
             fs.copyFileSync(tempOut, cachedPdbqt);
             return cachedPdbqt;
@@ -1380,8 +1432,6 @@ async function ensureReceptorPdbqt(pdbPath, seqHash, tmpDir) {
             return tempOut;
         }
     }
-    const tempOut = path.join(tmpDir, 'receptor.pdbqt');
-    await execFileAsync('obabel', ['-ipdb', pdbPath, '-opdbqt', '-O', tempOut, '-xr'], { timeout: 25000 });
     return tempOut;
 }
 
