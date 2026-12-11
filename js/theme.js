@@ -5,7 +5,7 @@
  * Once the user manually toggles, their explicit choice is saved and overrides the device setting.
  */
 
-const THEME_STORAGE_KEY = 'phetamine_theme';
+const THEME_STORAGE_KEY = 'pentamine_theme';
 
 let currentTheme = 'light';
 

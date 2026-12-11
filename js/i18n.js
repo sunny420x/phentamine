@@ -3,7 +3,7 @@
  * Bilingual English (default) / Thai UI dictionary with localStorage persistence.
  */
 
-const STORAGE_KEY = 'phetamine_lang';
+const STORAGE_KEY = 'pentamine_lang';
 
 let currentLang = 'en';
 

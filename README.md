@@ -1,4 +1,4 @@
-# Phetamine — 3D Molecular & Docking Studio
+# Pentamine — 3D Molecular & Docking Studio
 
 เว็บแอปพลิเคชันสำหรับงานเคมีคำนวณและการออกแบบยาครบวงจร ตั้งแต่การแปลงชื่อสาร **IUPAC → SMILES → โมเดล 3 มิติ**, วิเคราะห์ **Drug-Likeness / ADMET / BBB**, ค้นหาค่า **Receptor Affinity (ChEMBL)**, วาดโครงสร้าง 2 มิติและแผนผังปฏิกิริยา (**2D Sketcher & Synthetic Scheme Editor**), นำเข้าโปรตีนจาก **UniProt / RCSB PDB / AlphaFold / FASTA / SDF / PDB**, ทำ **Molecular Docking** และ **Batch Virtual Screening** ด้วย **AutoDock Vina** (พร้อมระบบคุม CPU, คิว, แคชฐานข้อมูล, Toast `%` แบบเรียลไทม์), และสรุปผลอันตรกิริยาในโพรงจับด้วย **Gemini AI** — รองรับ **Light / Dark Theme** (ตามธีมเครื่องอัตโนมัติ), สองภาษา (**EN / TH**), และ **Share Short Link (`/?s=...`)**
 
@@ -12,7 +12,7 @@
 ![3D Molecule Viewer, ADMET/BBB, and ChEMBL Receptor Affinity](docs/screenshots/01-molecule-receptor-affinity.png)
 
 ### 2. Molecular Docking, Batch Virtual Screening, Ligand Labels และ Center Ligand (Dark Theme)
-ตัวอย่าง **Human Dopamine D2 Receptor (`P14416` / `PDB: 7JVR`)** ทำ **Batch Virtual Screening** เปรียบเทียบ **Clozapine / Dopamine / Amphetamine** พร้อมตารางจัดอันดับ **Screening Ranking** (`CSV` export), ป้ายธาตุบนลิแกนด์ (`Cl`, `C`, `N`, `H`) และป้ายกรดอะมิโนรอบโพรงจับ (`ASP114`, `TYR408`, `PHE389`, `VAL190`, `ILE184`), ปุ่ม **Center Ligand** สำหรับล็อกจุดหมุนรอบลิแกนด์, แถบปรับสไตล์โปรตีน/ลิแกนด์แยกกัน, และปุ่ม **Edit** เพื่อส่งลิแกนด์ไปแก้โครงสร้างใน `/draw` แล้วนำกลับมา Re-dock เทียบคะแนนทันที:
+ตัวอย่าง **Human Dopamine D2 Receptor (`P14416` / `PDB: 7JVR`)** ทำ **Batch Virtual Screening** เปรียบเทียบ **Clozapine / Dopamine / AmPentamine** พร้อมตารางจัดอันดับ **Screening Ranking** (`CSV` export), ป้ายธาตุบนลิแกนด์ (`Cl`, `C`, `N`, `H`) และป้ายกรดอะมิโนรอบโพรงจับ (`ASP114`, `TYR408`, `PHE389`, `VAL190`, `ILE184`), ปุ่ม **Center Ligand** สำหรับล็อกจุดหมุนรอบลิแกนด์, แถบปรับสไตล์โปรตีน/ลิแกนด์แยกกัน, และปุ่ม **Edit** เพื่อส่งลิแกนด์ไปแก้โครงสร้างใน `/draw` แล้วนำกลับมา Re-dock เทียบคะแนนทันที:
 
 ![Protein Docking, Batch Virtual Screening, and Ligand Labels](docs/screenshots/02-protein-docking.png)
 
@@ -93,7 +93,7 @@ DB_HOST=127.0.0.1
 DB_PORT=3306
 DB_USER=root
 DB_PASSWORD=your_db_password
-DB_NAME=phetamine
+DB_NAME=pentamine
 # DB_CONNECTION_LIMIT=10
 
 # AutoDock Vina CPU Throttle & Anti-Abuse Queue Limits
@@ -126,7 +126,7 @@ npm run dev
 ### การ Deploy บน Production Server ด้วย PM2
 แนะนำให้รันใน **Fork Mode (1 โปรเซส)** เพื่อให้คิว Vina (`VINA_MAX_CONCURRENT=3`), Rate Limiter และ Job Progress ทำงานร่วมกันแม่นยำและประหยัดทรัพยากร:
 ```bash
-pm2 start server.js -n phetamine
+pm2 start server.js -n pentamine
 pm2 save
 ```
 ตรวจสอบสถานะเซิร์ฟเวอร์และเวอร์ชัน Schema ได้ที่ `http://127.0.0.1:<PORT>/api/health`

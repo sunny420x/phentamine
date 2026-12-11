@@ -2413,7 +2413,7 @@ async function importStructureUnified(content, filename = '') {
 
 // --- Structure Export (.sdf, .pdb, .fasta) ---
 
-function makeSafeFileSlug(str, fallback = 'phetamine') {
+function makeSafeFileSlug(str, fallback = 'pentamine') {
     const slug = String(str || fallback)
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, '-')

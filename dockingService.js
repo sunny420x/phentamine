@@ -1010,8 +1010,8 @@ function serializeLigandToMolV2000(mol3d) {
     const atoms = mol3d.atoms;
     const bonds = mol3d.bonds;
     const lines = [
-        'PhetamineLigand',
-        '  Phetamine3D',
+        'PentamineLigand',
+        '  Pentamine3D',
         '',
         `${String(atoms.length).padStart(3, ' ')}${String(bonds.length).padStart(3, ' ')}  0  0  0  0  0  0  0  0999 V2000`,
     ];
@@ -1436,7 +1436,7 @@ async function runAutoDockVina(
     { seqHash = null, exhaustiveness = null, onStageProgress = null } = {}
 ) {
     const cfg = getDockingConfig();
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'phetamine-vina-'));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pentamine-vina-'));
     try {
         const ligMolPath = path.join(tmpDir, 'ligand.mol');
         const ligPdbqtPath = path.join(tmpDir, 'ligand.pdbqt');

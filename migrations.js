@@ -161,7 +161,7 @@ function computeMigrationChecksum(migration) {
  */
 export async function runMigrations(pool, migrations = MIGRATIONS) {
     const conn = await pool.getConnection();
-    const lockName = 'phetamine_schema_migrations';
+    const lockName = 'pentamine_schema_migrations';
     let lockAcquired = false;
 
     try {

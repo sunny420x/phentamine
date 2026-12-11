@@ -106,7 +106,7 @@ export function createApp() {
 
         const initialHistoryJson = JSON.stringify(historyItems).replace(/</g, '\\u003c');
         res.render('index.html', {
-            title: 'Phetamine — 3D Molecular & Docking Studio',
+            title: 'Pentamine — 3D Molecular & Docking Studio',
             description: 'Interactive 3D molecular viewer, human receptor affinity profiler (ChEMBL), FASTA/PDB protein viewer, molecular docking & Gemini AI pocket analysis.',
             ogUrl: `${siteOrigin}/`,
             ogImageUrl: `${siteOrigin}/og-image.png`,
@@ -125,7 +125,7 @@ export function createApp() {
         const siteOrigin = rawPublicUrl || `${proto}://${host}`;
 
         res.render('draw.html', {
-            title: 'Phetamine — 2D Molecule Sketcher',
+            title: 'Pentamine — 2D Molecule Sketcher',
             description: 'Draw custom 2D chemical structures with angle snapping, ring templates, live IUPAC & SMILES resolution, and 1-click export to 3D Studio and AutoDock Vina.',
             ogUrl: `${siteOrigin}/draw`,
             ogImageUrl: `${siteOrigin}/og-image.png`,
@@ -1018,6 +1018,6 @@ if (isMainModule) {
             console.error(`Failed to start server on ${HOST}:${PORT}:`, err.message);
             process.exit(1);
         }
-        console.log(`Phetamine Express+EJS server running at http://${HOST}:${PORT}`);
+        console.log(`Pentamine Express+EJS server running at http://${HOST}:${PORT}`);
     });
 }

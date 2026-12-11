@@ -1,6 +1,6 @@
 /**
  * draw.js
- * Interactive 2D Chemical Structure Sketcher (/draw) for Phetamine.
+ * Interactive 2D Chemical Structure Sketcher (/draw) for Pentamine.
  *
  * Features:
  * - 30° angle-snapping bond drawing (gives exact 120° zig-zag & ring angles)
@@ -1603,7 +1603,7 @@ function exportSchemePng() {
     octx.restore();
 
     const link = document.createElement('a');
-    link.download = isSchemeMode ? 'phetamine-scheme.png' : 'phetamine-structure.png';
+    link.download = isSchemeMode ? 'pentamine-scheme.png' : 'pentamine-structure.png';
     link.href = out.toDataURL('image/png');
     link.click();
 }

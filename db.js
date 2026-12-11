@@ -31,7 +31,7 @@ function readDbConfig() {
     const port = Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 3306;
     const user = (process.env.DB_USER || 'root').trim();
     const password = process.env.DB_PASSWORD ?? '';
-    const database = (process.env.DB_NAME || 'phetamine').trim();
+    const database = (process.env.DB_NAME || 'pentamine').trim();
     const parsedLimit = Number.parseInt(process.env.DB_CONNECTION_LIMIT || '10', 10);
     const connectionLimit = Number.isInteger(parsedLimit) && parsedLimit >= 1 && parsedLimit <= 50 ? parsedLimit : 10;
 

@@ -1,5 +1,5 @@
 {
-  "name": "phetamine",
+  "name": "pentamine",
   "version": "1.0.0",
   "description": "3D SMILES Molecular Viewer with Express.js, EJS, and SQLite search history",
   "type": "module",
