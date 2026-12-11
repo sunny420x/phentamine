@@ -111,6 +111,7 @@ html, body {
 .atom-label.pocket-hbond       { border-color: rgba(56, 189, 248, 0.85); color: #bae6fd; }
 .atom-label.pocket-salt-bridge { border-color: rgba(244, 114, 182, 0.85); color: #fbcfe8; }
 .atom-label.pocket-hydrophobic { border-color: rgba(245, 158, 11, 0.85); color: #fde68a; }
+.atom-label.gridbox-res-label { border-color: rgba(245, 158, 11, 0.92); color: #fef3c7; background: rgba(120, 53, 15, 0.88); }
 
 /* Shared Glass Panel */
 .glass-panel {
@@ -1933,6 +1934,134 @@ html, body {
 .dock-picker-list::-webkit-scrollbar-thumb {
     background: rgba(148, 163, 184, 0.25);
     border-radius: 999px;
+}
+
+/* Interactive Grid Box / Binding Site Selector Card */
+.gridbox-card {
+    padding: 9px 10px;
+    border-radius: var(--radius-md);
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    background: rgba(15, 23, 42, 0.56);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.gridbox-card.is-custom {
+    border-color: rgba(16, 185, 129, 0.48);
+    background: rgba(16, 185, 129, 0.08);
+}
+
+.gridbox-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.gridbox-head-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.gridbox-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.gridbox-badge {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid rgba(148, 163, 184, 0.28);
+    background: rgba(148, 163, 184, 0.14);
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.gridbox-badge.custom {
+    border-color: rgba(16, 185, 129, 0.48);
+    background: rgba(16, 185, 129, 0.16);
+    color: #6ee7b7;
+}
+
+.gridbox-res-form {
+    display: flex;
+    gap: 5px;
+}
+
+.gridbox-res-input {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--glass-border);
+    background: rgba(7, 11, 20, 0.72);
+    color: var(--text-primary);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    outline: none;
+}
+
+.gridbox-res-input:focus {
+    border-color: rgba(56, 189, 248, 0.65);
+}
+
+.gridbox-status {
+    font-size: 10.5px;
+    line-height: 1.4;
+    color: #6ee7b7;
+}
+
+.gridbox-status.warn {
+    color: #fcd34d;
+}
+
+.gridbox-status.error {
+    color: #fca5a5;
+}
+
+.gridbox-sliders {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.gridbox-slider-row {
+    display: grid;
+    grid-template-columns: 54px 1fr 48px;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-secondary);
+}
+
+.gridbox-slider-row input[type="range"] {
+    width: 100%;
+    accent-color: #38bdf8;
+    cursor: pointer;
+    height: 4px;
+}
+
+.gridbox-slider-val {
+    text-align: right;
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.gridbox-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
 }
 
 .dock-ligand-chip {
@@ -4521,4 +4650,44 @@ html, body {
     background: rgba(241, 245, 249, 0.98);
     border-color: rgba(15, 23, 42, 0.28);
     color: #0f172a;
+}
+
+:root[data-theme="light"] .atom-label.gridbox-res-label {
+    background: #fef3c7;
+    color: #92400e;
+    border-color: rgba(217, 119, 6, 0.75);
+}
+
+:root[data-theme="light"] .gridbox-card {
+    background: rgba(241, 245, 249, 0.85);
+    border-color: rgba(2, 132, 199, 0.28);
+}
+
+:root[data-theme="light"] .gridbox-card.is-custom {
+    background: rgba(16, 185, 129, 0.08);
+    border-color: rgba(5, 150, 105, 0.45);
+}
+
+:root[data-theme="light"] .gridbox-badge.custom {
+    color: #047857;
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(5, 150, 105, 0.4);
+}
+
+:root[data-theme="light"] .gridbox-res-input {
+    background: #ffffff;
+    color: #0f172a;
+    border-color: rgba(15, 23, 42, 0.16);
+}
+
+:root[data-theme="light"] .gridbox-status {
+    color: #047857;
+}
+
+:root[data-theme="light"] .gridbox-status.warn {
+    color: #b45309;
+}
+
+:root[data-theme="light"] .gridbox-status.error {
+    color: #b91c1c;
 }

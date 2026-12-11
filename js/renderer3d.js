@@ -39,12 +39,14 @@ export class MoleculeRenderer3D {
         this.labelEntries = [];
         this.dockingLabelEntries = [];
         this.dockingLigandLabelEntries = [];
+        this.gridBoxLabelEntries = [];
         this.proteinPickMeshes = [];
         this.proteinHoverMarker = null;
         this.activeDockedPose = null;
         this.disposableGeometries = [];
         this.disposableMaterials = [];
         this.dockingDisposables = [];
+        this.gridBoxDisposables = [];
         this.materialCache = new Map();
         this.hoveredAtomIndex = -1;
         this._activeHighlightMat = null;
@@ -137,6 +139,10 @@ export class MoleculeRenderer3D {
         // Separate overlay group for docked ligand + interaction lines (avoids rebuilding protein ribbon)
         this.dockingGroup = new THREE.Group();
         this.scene.add(this.dockingGroup);
+
+        // Separate overlay group for Interactive Binding Site / Grid Box wireframe & target residue highlights
+        this.gridBoxGroup = new THREE.Group();
+        this.scene.add(this.gridBoxGroup);
 
         // Reusable shared geometries
         this.sphereGeo = new THREE.SphereGeometry(1, 36, 28);
@@ -313,6 +319,7 @@ export class MoleculeRenderer3D {
      */
     setMolecule(molecule, resetView = true) {
         this.clearDockedPose();
+        this.clearGridBoxOverlay();
         this.renderKind = 'molecule';
         this.molecule = molecule;
         this.proteinData = null;
@@ -329,6 +336,7 @@ export class MoleculeRenderer3D {
      */
     setProtein(proteinData, resetView = true) {
         this.clearDockedPose();
+        this.clearGridBoxOverlay();
         this.renderKind = 'protein';
         this.proteinData = proteinData;
         this.molecule = null;
@@ -416,6 +424,137 @@ export class MoleculeRenderer3D {
             for (const dl of this.dockingLigandLabelEntries) {
                 this.labelsContainer.appendChild(dl.el);
             }
+        }
+        if (this.labelsContainer && this.gridBoxLabelEntries.length > 0) {
+            for (const gl of this.gridBoxLabelEntries) {
+                this.labelsContainer.appendChild(gl.el);
+            }
+        }
+    }
+
+    // --- Interactive Binding Site / Grid Box 3D Overlay ---
+
+    clearGridBoxOverlay() {
+        while (this.gridBoxGroup.children.length > 0) {
+            this.gridBoxGroup.remove(this.gridBoxGroup.children[0]);
+        }
+        for (const res of this.gridBoxDisposables) {
+            res.dispose?.();
+        }
+        this.gridBoxDisposables = [];
+        for (const gl of this.gridBoxLabelEntries) {
+            gl.el.remove();
+        }
+        this.gridBoxLabelEntries = [];
+    }
+
+    setGridBoxOverlay({ visible = true, center = null, size = 22, highlightResidues = [] } = {}) {
+        this.clearGridBoxOverlay();
+        if (!visible || !center) return;
+
+        const safeSize = Math.max(14, Math.min(32, Number(size) || 22));
+        const cx = Number(center.x) || 0;
+        const cy = Number(center.y) || 0;
+        const cz = Number(center.z) || 0;
+
+        // 1. Wireframe cube showing exact AutoDock Vina search volume (size × size × size Å)
+        const boxGeo = new THREE.BoxGeometry(safeSize, safeSize, safeSize);
+        const edgesGeo = new THREE.EdgesGeometry(boxGeo);
+        const wireMat = new THREE.LineBasicMaterial({
+            color: 0x38bdf8,
+            transparent: true,
+            opacity: 0.92,
+        });
+        const wireMesh = new THREE.LineSegments(edgesGeo, wireMat);
+        wireMesh.position.set(cx, cy, cz);
+        this.gridBoxGroup.add(wireMesh);
+
+        // Subtle translucent interior faces so 3D depth of the box is immediately readable
+        const fillMat = new THREE.MeshBasicMaterial({
+            color: 0x38bdf8,
+            transparent: true,
+            opacity: 0.06,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+        });
+        const fillMesh = new THREE.Mesh(boxGeo, fillMat);
+        fillMesh.position.set(cx, cy, cz);
+        this.gridBoxGroup.add(fillMesh);
+
+        // Center anchor dot
+        const centerMat = new THREE.MeshBasicMaterial({
+            color: 0x34d399,
+            transparent: true,
+            opacity: 0.95,
+        });
+        const centerDot = new THREE.Mesh(this.sphereGeo, centerMat);
+        centerDot.position.set(cx, cy, cz);
+        centerDot.scale.setScalar(0.55);
+        this.gridBoxGroup.add(centerDot);
+
+        this.gridBoxDisposables.push(boxGeo, edgesGeo, wireMat, fillMat, centerMat);
+
+        // 2. Highlight matched target pocket residues (e.g. ASN254, PHE171, TRP247, ILE274)
+        if (Array.isArray(highlightResidues) && highlightResidues.length > 0) {
+            const resMat = new THREE.MeshBasicMaterial({
+                color: 0xf59e0b,
+                transparent: true,
+                opacity: 0.9,
+            });
+            this.gridBoxDisposables.push(resMat);
+
+            for (const r of highlightResidues) {
+                const pos = new THREE.Vector3(r.x, r.y, r.z);
+                const sphere = new THREE.Mesh(this.sphereGeo, resMat);
+                sphere.position.copy(pos);
+                sphere.scale.setScalar(1.05);
+                this.gridBoxGroup.add(sphere);
+
+                if (this.labelsContainer) {
+                    const el = document.createElement('div');
+                    el.className = 'atom-label pocket-label gridbox-res-label';
+                    el.style.display = 'flex';
+                    el.textContent = r.label || `${r.resName || r.aa}${r.resSeq}`;
+                    this.labelsContainer.appendChild(el);
+                    this.gridBoxLabelEntries.push({
+                        el,
+                        worldPos: pos,
+                        radius: 1.2,
+                    });
+                }
+            }
+        }
+    }
+
+    focusGridBox(center, size = 22, animate = true) {
+        if (!center) return;
+        const c = new THREE.Vector3(Number(center.x) || 0, Number(center.y) || 0, Number(center.z) || 0);
+        const radius = Math.max((Number(size) || 22) * 0.72, 11);
+        const fovRad = (this.camera.fov * Math.PI) / 180;
+        const aspect = this.camera.aspect || 1;
+        const vDist = radius / Math.sin(fovRad / 2);
+        const hFov = 2 * Math.atan(Math.tan(fovRad / 2) * aspect);
+        const hDist = radius / Math.sin(hFov / 2);
+        const dist = Math.max(vDist, hDist) * 1.15;
+
+        const dir = new THREE.Vector3().subVectors(this.camera.position, this.controls.target);
+        if (dir.lengthSq() < 1e-4) dir.set(0.22, 0.18, 0.96);
+        dir.normalize();
+        const targetPos = c.clone().addScaledVector(dir, dist);
+
+        this._setLigandCentered(false);
+        if (animate) {
+            this.cameraTransition = {
+                startPos: this.camera.position.clone(),
+                endPos: targetPos,
+                startTarget: this.controls.target.clone(),
+                endTarget: c,
+                progress: 0,
+            };
+        } else {
+            this.camera.position.copy(targetPos);
+            this.controls.target.copy(c);
+            this.controls.update();
         }
     }
 
@@ -1350,6 +1489,26 @@ export class MoleculeRenderer3D {
                 const y = (-temp.y * 0.5 + 0.5) * height;
                 dl.el.style.opacity = '1';
                 dl.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+            }
+        }
+
+        // Always project highlighted Grid Box target residue labels
+        if (this.gridBoxLabelEntries.length > 0) {
+            for (const gl of this.gridBoxLabelEntries) {
+                temp.copy(gl.worldPos);
+                const toCam = new THREE.Vector3().subVectors(this.camera.position, temp).normalize();
+                temp.addScaledVector(toCam, gl.radius);
+                temp.project(this.camera);
+
+                if (temp.z > 1) {
+                    gl.el.style.opacity = '0';
+                    continue;
+                }
+
+                const x = (temp.x * 0.5 + 0.5) * width;
+                const y = (-temp.y * 0.5 + 0.5) * height;
+                gl.el.style.opacity = '1';
+                gl.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
             }
         }
     }

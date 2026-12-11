@@ -41,6 +41,7 @@ import {
     getDockJob,
     enqueueDockJob,
     lookupCachedSingleDock,
+    normalizeCustomGridBox,
     runMolecularDocking,
     runBatchMolecularDocking,
 } from './dockingService.js';
@@ -363,6 +364,7 @@ export function createApp() {
             centerOffset: body?.centerOffset || { x: 0, y: 0, z: 0 },
             isAlphaFold: Boolean(body?.isAlphaFold),
             fallbackStructure: body?.fallbackStructure || null,
+            gridBox: normalizeCustomGridBox(body?.gridBox),
             forceRefresh: body?.refresh === true || body?.refresh === '1',
         };
     }
@@ -416,6 +418,7 @@ export function createApp() {
             centerOffset: body?.centerOffset || { x: 0, y: 0, z: 0 },
             isAlphaFold: Boolean(body?.isAlphaFold),
             fallbackStructure: body?.fallbackStructure || null,
+            gridBox: normalizeCustomGridBox(body?.gridBox),
             forceRefresh: body?.refresh === true || body?.refresh === '1',
         };
     }

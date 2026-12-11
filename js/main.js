@@ -192,6 +192,12 @@ let activeDockNotice = null; // { text, isError }
 let dockToastHideTimer = null;
 let batchInputExpanded = false;
 let batchInputDraft = '';
+let gridBoxExpanded = false;
+let gridBoxVisible3D = false;
+let customGridBox = null; // { center: { x, y, z }, size, residues, source }
+let gridBoxResiduesDraft = '';
+let gridBoxStatus = null; // { text, type: 'ok'|'warn'|'error' }
+let gridBoxMatchedResidues = [];
 let screeningResults = []; // Ranked array of dock results compared on current protein
 let geminiModels = [
     { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
@@ -1247,6 +1253,213 @@ function renderProteinDockingTab(protein) {
     }
     section.appendChild(pickerList);
 
+    // 2a. Interactive Binding Site / Grid Box Selector (Target Residues + X/Y/Z + Box Size)
+    const gbCard = document.createElement('div');
+    gbCard.className = `gridbox-card${customGridBox ? ' is-custom' : ''}`;
+
+    const gbHead = document.createElement('div');
+    gbHead.className = 'gridbox-head';
+
+    const gbHeadLeft = document.createElement('div');
+    gbHeadLeft.className = 'gridbox-head-left';
+
+    const gbTitle = document.createElement('span');
+    gbTitle.className = 'gridbox-title';
+    gbTitle.textContent = t('gridBoxTitle');
+
+    const gbBadge = document.createElement('span');
+    gbBadge.className = `gridbox-badge${customGridBox ? ' custom' : ''}`;
+    gbBadge.textContent = customGridBox
+        ? `${t('gridBoxCustom')} · ${customGridBox.size}Å`
+        : t('gridBoxAuto');
+
+    gbHeadLeft.appendChild(gbTitle);
+    gbHeadLeft.appendChild(gbBadge);
+
+    const gbToggle = document.createElement('button');
+    gbToggle.type = 'button';
+    gbToggle.className = 'batch-toggle-btn';
+    gbToggle.textContent = gridBoxExpanded ? t('gridBoxHide') : t('gridBoxCustomize');
+    gbToggle.addEventListener('click', () => {
+        gridBoxExpanded = !gridBoxExpanded;
+        if (gridBoxExpanded && !gridBoxVisible3D) {
+            gridBoxVisible3D = true;
+            syncGridBox3DOverlay();
+        }
+        renderProteinDockingTab(protein);
+    });
+
+    gbHead.appendChild(gbHeadLeft);
+    gbHead.appendChild(gbToggle);
+    gbCard.appendChild(gbHead);
+
+    if (gridBoxExpanded) {
+        const resLabel = document.createElement('div');
+        resLabel.className = 'dock-sub-title';
+        resLabel.textContent = t('gridBoxResiduesLabel');
+        gbCard.appendChild(resLabel);
+
+        const resForm = document.createElement('form');
+        resForm.className = 'gridbox-res-form';
+        const resInput = document.createElement('input');
+        resInput.type = 'text';
+        resInput.className = 'gridbox-res-input';
+        resInput.placeholder = t('gridBoxResiduesPlaceholder');
+        resInput.value = gridBoxResiduesDraft;
+        resInput.addEventListener('input', () => {
+            gridBoxResiduesDraft = resInput.value;
+        });
+
+        const resCenterBtn = document.createElement('button');
+        resCenterBtn.type = 'submit';
+        resCenterBtn.className = 'dock-action-btn';
+        resCenterBtn.textContent = t('gridBoxCenterBtn');
+
+        resForm.appendChild(resInput);
+        resForm.appendChild(resCenterBtn);
+        resForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            applyTargetResiduesToGridBox(protein, resInput.value);
+        });
+        gbCard.appendChild(resForm);
+
+        if (gridBoxStatus?.text) {
+            const stEl = document.createElement('div');
+            stEl.className = `gridbox-status${gridBoxStatus.type === 'warn' ? ' warn' : (gridBoxStatus.type === 'error' ? ' error' : '')}`;
+            stEl.textContent = gridBoxStatus.text;
+            gbCard.appendChild(stEl);
+        }
+
+        const curBox = getEffectiveGridBoxPreview();
+        const bounds = getProteinCoordinateBounds(protein);
+        const slidersWrap = document.createElement('div');
+        slidersWrap.className = 'gridbox-sliders';
+
+        const makeSliderRow = (labelText, value, min, max, step, unit, onInput) => {
+            const row = document.createElement('div');
+            row.className = 'gridbox-slider-row';
+            const lbl = document.createElement('span');
+            lbl.textContent = labelText;
+            const rng = document.createElement('input');
+            rng.type = 'range';
+            rng.min = String(min);
+            rng.max = String(max);
+            rng.step = String(step);
+            rng.value = String(value);
+            const valEl = document.createElement('span');
+            valEl.className = 'gridbox-slider-val';
+            valEl.textContent = `${Number(value).toFixed(step < 1 ? 1 : 0)}${unit}`;
+
+            rng.addEventListener('input', () => {
+                const v = Number(rng.value);
+                valEl.textContent = `${v.toFixed(step < 1 ? 1 : 0)}${unit}`;
+                onInput(v);
+            });
+            rng.addEventListener('change', () => {
+                renderProteinDockingTab(protein);
+            });
+            row.appendChild(lbl);
+            row.appendChild(rng);
+            row.appendChild(valEl);
+            return row;
+        };
+
+        const ensureEditableBox = () => {
+            if (!customGridBox) {
+                const base = getEffectiveGridBoxPreview();
+                customGridBox = {
+                    center: { ...base.center },
+                    size: base.size,
+                    residues: '',
+                    source: `Custom Grid Box (${base.size} Å)`,
+                };
+            }
+            gridBoxVisible3D = true;
+        };
+
+        slidersWrap.appendChild(
+            makeSliderRow('Center X', curBox.center.x, bounds.minX, bounds.maxX, 0.5, 'Å', (v) => {
+                ensureEditableBox();
+                customGridBox.center.x = Number(v.toFixed(2));
+                customGridBox.source = customGridBox.residues
+                    ? `Custom (${customGridBox.residues})`
+                    : `Custom (${customGridBox.center.x}, ${customGridBox.center.y}, ${customGridBox.center.z})`;
+                syncGridBox3DOverlay();
+            })
+        );
+        slidersWrap.appendChild(
+            makeSliderRow('Center Y', curBox.center.y, bounds.minY, bounds.maxY, 0.5, 'Å', (v) => {
+                ensureEditableBox();
+                customGridBox.center.y = Number(v.toFixed(2));
+                customGridBox.source = customGridBox.residues
+                    ? `Custom (${customGridBox.residues})`
+                    : `Custom (${customGridBox.center.x}, ${customGridBox.center.y}, ${customGridBox.center.z})`;
+                syncGridBox3DOverlay();
+            })
+        );
+        slidersWrap.appendChild(
+            makeSliderRow('Center Z', curBox.center.z, bounds.minZ, bounds.maxZ, 0.5, 'Å', (v) => {
+                ensureEditableBox();
+                customGridBox.center.z = Number(v.toFixed(2));
+                customGridBox.source = customGridBox.residues
+                    ? `Custom (${customGridBox.residues})`
+                    : `Custom (${customGridBox.center.x}, ${customGridBox.center.y}, ${customGridBox.center.z})`;
+                syncGridBox3DOverlay();
+            })
+        );
+        slidersWrap.appendChild(
+            makeSliderRow(t('gridBoxSizeLabel'), curBox.size, 14, 32, 1, 'Å', (v) => {
+                ensureEditableBox();
+                customGridBox.size = Math.round(v);
+                syncGridBox3DOverlay();
+            })
+        );
+        gbCard.appendChild(slidersWrap);
+
+        const gbActions = document.createElement('div');
+        gbActions.className = 'gridbox-actions';
+
+        const toggle3dBtn = document.createElement('button');
+        toggle3dBtn.type = 'button';
+        toggle3dBtn.className = `dock-action-btn${gridBoxVisible3D ? ' active' : ''}`;
+        toggle3dBtn.textContent = gridBoxVisible3D ? t('gridBoxHide3d') : t('gridBoxShow3d');
+        toggle3dBtn.addEventListener('click', () => {
+            gridBoxVisible3D = !gridBoxVisible3D;
+            syncGridBox3DOverlay();
+            renderProteinDockingTab(protein);
+        });
+
+        const focusBoxBtn = document.createElement('button');
+        focusBoxBtn.type = 'button';
+        focusBoxBtn.className = 'dock-action-btn';
+        focusBoxBtn.textContent = t('gridBoxFocus');
+        focusBoxBtn.addEventListener('click', () => {
+            gridBoxVisible3D = true;
+            const box = getEffectiveGridBoxPreview();
+            syncGridBox3DOverlay();
+            renderer.focusGridBox(box.center, box.size, true);
+            renderProteinDockingTab(protein);
+        });
+
+        gbActions.appendChild(toggle3dBtn);
+        gbActions.appendChild(focusBoxBtn);
+
+        if (customGridBox) {
+            const resetAutoBtn = document.createElement('button');
+            resetAutoBtn.type = 'button';
+            resetAutoBtn.className = 'dock-action-btn danger';
+            resetAutoBtn.textContent = t('gridBoxResetAuto');
+            resetAutoBtn.addEventListener('click', () => {
+                resetCustomGridBoxState();
+                renderProteinDockingTab(protein);
+            });
+            gbActions.appendChild(resetAutoBtn);
+        }
+
+        gbCard.appendChild(gbActions);
+    }
+    section.appendChild(gbCard);
+
     // 2b. Batch Virtual Screening Multi-Ligand Box
     const batchCard = document.createElement('div');
     batchCard.className = 'batch-card';
@@ -1655,6 +1868,213 @@ async function submitAndPollDockJob(payload, fallbackTitle) {
     }
 }
 
+// --- Interactive Binding Site / Grid Box Helpers ---
+
+const AA_THREE_TO_ONE = {
+    ALA: 'A', ARG: 'R', ASN: 'N', ASP: 'D', CYS: 'C',
+    GLN: 'Q', GLU: 'E', GLY: 'G', HIS: 'H', ILE: 'I',
+    LEU: 'L', LYS: 'K', MET: 'M', PHE: 'F', PRO: 'P',
+    SER: 'S', THR: 'T', TRP: 'W', TYR: 'Y', VAL: 'V',
+};
+
+function getProteinCoordinateBounds(protein) {
+    let minX = -35, maxX = 35, minY = -35, maxY = 35, minZ = -35, maxZ = 35;
+    const chains = protein?.structure?.chains || [];
+    let found = false;
+    let bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity, bz0 = Infinity, bz1 = -Infinity;
+    for (const ch of chains) {
+        for (const r of ch.residues || []) {
+            if (!Number.isFinite(r.x) || !Number.isFinite(r.y) || !Number.isFinite(r.z)) continue;
+            found = true;
+            if (r.x < bx0) bx0 = r.x; if (r.x > bx1) bx1 = r.x;
+            if (r.y < by0) by0 = r.y; if (r.y > by1) by1 = r.y;
+            if (r.z < bz0) bz0 = r.z; if (r.z > bz1) bz1 = r.z;
+        }
+    }
+    if (found) {
+        minX = Math.floor(bx0 - 4); maxX = Math.ceil(bx1 + 4);
+        minY = Math.floor(by0 - 4); maxY = Math.ceil(by1 + 4);
+        minZ = Math.floor(bz0 - 4); maxZ = Math.ceil(bz1 + 4);
+    }
+    return { minX, maxX, minY, maxY, minZ, maxZ };
+}
+
+function getEffectiveGridBoxPreview() {
+    if (customGridBox) {
+        return {
+            center: { ...customGridBox.center },
+            size: customGridBox.size || 22,
+        };
+    }
+    if (activeDockResult?.pocket?.center) {
+        return {
+            center: {
+                x: Number(activeDockResult.pocket.center.x || 0),
+                y: Number(activeDockResult.pocket.center.y || 0),
+                z: Number(activeDockResult.pocket.center.z || 0),
+            },
+            size: Number(activeDockResult.pocket.size || 22),
+        };
+    }
+    return { center: { x: 0, y: 0, z: 0 }, size: 22 };
+}
+
+function syncGridBox3DOverlay() {
+    if (currentViewKind !== 'protein' || !gridBoxVisible3D) {
+        renderer.clearGridBoxOverlay();
+        return;
+    }
+    const box = getEffectiveGridBoxPreview();
+    renderer.setGridBoxOverlay({
+        visible: true,
+        center: box.center,
+        size: box.size,
+        highlightResidues: gridBoxMatchedResidues,
+    });
+}
+
+function resetCustomGridBoxState() {
+    customGridBox = null;
+    gridBoxVisible3D = false;
+    gridBoxResiduesDraft = '';
+    gridBoxStatus = null;
+    gridBoxMatchedResidues = [];
+    renderer.clearGridBoxOverlay();
+}
+
+function resolveTargetResiduesOnProtein(protein, rawText) {
+    const chains = protein?.structure?.chains || [];
+    const allRes = [];
+    for (const ch of chains) {
+        for (const r of ch.residues || []) {
+            allRes.push({
+                ...r,
+                chainId: String(ch.id || 'A').toUpperCase(),
+                resNameUp: String(r.resName || '').toUpperCase(),
+                aaUp: String(r.aa || '').toUpperCase(),
+            });
+        }
+    }
+
+    const tokens = String(rawText || '')
+        .replace(/\band\b/gi, ',')
+        .split(/[\s,;/]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+    const matched = [];
+    const unmatched = [];
+    const seenKey = new Set();
+
+    for (const tok of tokens) {
+        // Supports: "Asn254", "ASN254", "N254", "A:Asn254", "A:254", "254"
+        const m = tok.match(/^(?:([A-Za-z0-9]):)?([A-Za-z]{1,3})?(\d+)$/);
+        if (!m) {
+            unmatched.push(tok);
+            continue;
+        }
+        const wantChain = m[1] ? m[1].toUpperCase() : null;
+        const wantAaRaw = m[2] ? m[2].toUpperCase() : null;
+        const wantSeq = Number.parseInt(m[3], 10);
+        const wantOne = wantAaRaw
+            ? (wantAaRaw.length === 3 ? (AA_THREE_TO_ONE[wantAaRaw] || null) : (wantAaRaw.length === 1 ? wantAaRaw : null))
+            : null;
+
+        let candidates = allRes.filter((r) => Number(r.resSeq) === wantSeq);
+        if (wantChain) {
+            candidates = candidates.filter((r) => r.chainId === wantChain);
+        }
+        let hit = null;
+        if (wantAaRaw) {
+            hit = candidates.find(
+                (r) => r.resNameUp === wantAaRaw || (wantOne && r.aaUp === wantOne)
+            ) || null;
+        } else if (candidates.length > 0) {
+            hit = candidates[0];
+        }
+
+        if (!hit) {
+            unmatched.push(tok);
+            continue;
+        }
+        const k = `${hit.chainId}:${hit.resSeq}`;
+        if (seenKey.has(k)) continue;
+        seenKey.add(k);
+        matched.push({
+            x: hit.x,
+            y: hit.y,
+            z: hit.z,
+            resName: hit.resNameUp || hit.aaUp,
+            resSeq: hit.resSeq,
+            chainId: hit.chainId,
+            label: `${hit.resNameUp || hit.aaUp}${hit.resSeq}`,
+        });
+    }
+
+    if (matched.length === 0) {
+        return { matched: [], unmatched, center: null, suggestedSize: 22 };
+    }
+
+    let sx = 0, sy = 0, sz = 0;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const r of matched) {
+        sx += r.x; sy += r.y; sz += r.z;
+        if (r.x < minX) minX = r.x; if (r.x > maxX) maxX = r.x;
+        if (r.y < minY) minY = r.y; if (r.y > maxY) maxY = r.y;
+        if (r.z < minZ) minZ = r.z; if (r.z > maxZ) maxZ = r.z;
+    }
+    const maxSpan = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
+    const suggestedSize = Math.max(20, Math.min(30, Math.ceil(maxSpan + 10)));
+
+    return {
+        matched,
+        unmatched,
+        center: {
+            x: Number((sx / matched.length).toFixed(2)),
+            y: Number((sy / matched.length).toFixed(2)),
+            z: Number((sz / matched.length).toFixed(2)),
+        },
+        suggestedSize,
+    };
+}
+
+function applyTargetResiduesToGridBox(protein, rawText) {
+    gridBoxResiduesDraft = String(rawText || '').trim();
+    const res = resolveTargetResiduesOnProtein(protein, gridBoxResiduesDraft);
+    if (res.matched.length === 0) {
+        gridBoxMatchedResidues = [];
+        gridBoxStatus = { text: t('gridBoxNoneFound'), type: 'error' };
+        renderProteinDockingTab(protein);
+        return;
+    }
+
+    const labelList = res.matched.map((r) => r.label).join(', ');
+    gridBoxMatchedResidues = res.matched;
+    customGridBox = {
+        center: res.center,
+        size: res.suggestedSize,
+        residues: labelList,
+        source: `Custom (${labelList})`,
+    };
+    gridBoxVisible3D = true;
+
+    if (res.unmatched.length > 0) {
+        gridBoxStatus = {
+            text: t('gridBoxPartialWarn', { list: labelList, missing: res.unmatched.join(', ') }),
+            type: 'warn',
+        };
+    } else {
+        gridBoxStatus = {
+            text: t('gridBoxMatched', { count: res.matched.length, list: labelList }),
+            type: 'ok',
+        };
+    }
+
+    syncGridBox3DOverlay();
+    renderer.focusGridBox(customGridBox.center, customGridBox.size, true);
+    renderProteinDockingTab(protein);
+}
+
 async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName = null, forceRefresh = false }) {
     if (!activeProteinData || isDocking) return;
 
@@ -1674,6 +2094,7 @@ async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName 
             centerOffset: activeProteinData.structure?.centerOffset || { x: 0, y: 0, z: 0 },
             isAlphaFold: Boolean(activeProteinData.structure?.hasPlddt),
             fallbackStructure: activeProteinData.structure || null,
+            gridBox: customGridBox ? { ...customGridBox } : null,
             refresh: Boolean(forceRefresh),
         };
 
@@ -1702,7 +2123,7 @@ async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName 
         aiPromptPreviewVisible = false;
         upsertScreeningResult(data);
         if (data.poses?.length > 0) {
-            renderer.setDockedPose(data.poses[0], { focusPocket: !hadPreviousDock });
+            renderer.setDockedPose(data.poses[0], { focusPocket: !hadPreviousDock || Boolean(customGridBox) });
         }
         updateLigandControlVisibility();
         setReceptorStatus(null);
@@ -1849,6 +2270,7 @@ async function runBatchScreeningRequest(rawText) {
                 centerOffset: activeProteinData.structure?.centerOffset || { x: 0, y: 0, z: 0 },
                 isAlphaFold: Boolean(activeProteinData.structure?.hasPlddt),
                 fallbackStructure: activeProteinData.structure || null,
+                gridBox: customGridBox ? { ...customGridBox } : null,
             },
             `${t('batchTitle')} (${items.length})`
         );
@@ -2306,6 +2728,8 @@ function applyImportedProtein(data, rawFastaText = null, { skipUrlSync = false, 
     activeAiError = null;
     aiPromptPreviewText = '';
     aiPromptPreviewVisible = false;
+    resetCustomGridBoxState();
+    gridBoxExpanded = false;
     renderHistoryPills();
 
     const chosenScheme = renderer.setProtein(data, true);

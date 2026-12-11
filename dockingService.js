@@ -24,11 +24,42 @@ import { getProteinCache, getDockingCache, saveDockingCache } from './db.js';
 
 const DOCK_CACHE_SCHEMA_VERSION = 'v2';
 
-export function buildDockingCacheKey({ seqHash, ligandSmiles, engineTag }) {
+export function normalizeCustomGridBox(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const c = raw.center || raw;
+    const x = Number(c.x);
+    const y = Number(c.y);
+    const z = Number(c.z);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+    const rawSize = Number(raw.size ?? raw.boxSize ?? 22);
+    const size = Number.isFinite(rawSize) ? Math.max(14, Math.min(32, Math.round(rawSize))) : 22;
+    const residues = typeof raw.residues === 'string' ? raw.residues.trim().slice(0, 120) : '';
+    const source = typeof raw.source === 'string' && raw.source.trim()
+        ? raw.source.trim().slice(0, 120)
+        : (residues ? `Custom (${residues})` : `Custom Grid Box (${size} Å)`);
+    return {
+        center: {
+            x: Number(Math.max(-500, Math.min(500, x)).toFixed(2)),
+            y: Number(Math.max(-500, Math.min(500, y)).toFixed(2)),
+            z: Number(Math.max(-500, Math.min(500, z)).toFixed(2)),
+        },
+        size,
+        radius: Number((size * 0.5).toFixed(2)),
+        source,
+        residues: residues || null,
+        isCustom: true,
+    };
+}
+
+export function buildDockingCacheKey({ seqHash, ligandSmiles, engineTag, gridBox = null }) {
     if (!seqHash || !ligandSmiles || !engineTag) return null;
+    const gb = normalizeCustomGridBox(gridBox);
+    const gbSuffix = gb
+        ? `|gb:${gb.center.x.toFixed(1)},${gb.center.y.toFixed(1)},${gb.center.z.toFixed(1)},${gb.size}`
+        : '';
     return crypto
         .createHash('sha256')
-        .update(`${DOCK_CACHE_SCHEMA_VERSION}|${seqHash}|${ligandSmiles}|${engineTag}`)
+        .update(`${DOCK_CACHE_SCHEMA_VERSION}|${seqHash}|${ligandSmiles}|${engineTag}${gbSuffix}`)
         .digest('hex')
         .slice(0, 48);
 }
@@ -224,9 +255,19 @@ export function enqueueDockJob({ kind = 'single', ligandName = '', totalCount = 
 }
 
 const IGNORED_HETATMS = new Set([
-    'HOH', 'WAT', 'DOD', 'NA', 'CL', 'K', 'MG', 'CA', 'ZN', 'FE', 'MN', 'CU',
-    'SO4', 'PO4', 'GOL', 'EDO', 'PEG', 'PGE', 'DMS', 'ACT', 'TRS', 'MES', 'HEP',
-    'NAG', 'BMA', 'MAN', 'FUC', 'CLR', 'OLC', 'MPG', 'CIT', 'FMT', 'ACE', 'NME',
+    // Water, ions, salts
+    'HOH', 'WAT', 'DOD', 'NA', 'CL', 'K', 'MG', 'CA', 'ZN', 'FE', 'MN', 'CU', 'BR', 'IOD',
+    'SO4', 'PO4', 'SO3', 'NO3', 'BCT', 'ACT', 'FMT', 'CIT', 'TLA', 'TAR', 'MLI',
+    // Buffers, cryoprotectants, crystallization additives
+    'GOL', 'EDO', 'PEG', 'PGE', '1PE', 'P6G', '15P', 'PG4', 'HEZ', 'MPD', 'DMS',
+    'TRS', 'MES', 'HEP', 'EPE', 'MOPS', 'IMD', 'ACE', 'NME', 'UNL', 'UNK',
+    // Glycans & sugars
+    'NAG', 'NDG', 'BMA', 'MAN', 'FUC', 'SUC', 'TRE', 'BGC', 'GLC', 'GAL', 'SIA',
+    // Membrane lipids, cholesterol/CHS, and GPCR cryo-EM detergents
+    'CLR', 'CHS', 'Y01', 'OLC', 'OLA', 'OLB', 'MPG', 'LMT', 'DDM', 'BOG', 'NGM', 'DMU',
+    'PLM', 'STE', 'POP', 'POPE', 'POPC', 'PCW', 'P1O', 'PLC',
+    // G-protein / kinase nucleotides & modified residues (prevent picking G-alpha GDP over GPCR orthosteric site)
+    'GDP', 'GTP', 'GNP', 'GCP', 'ATP', 'ADP', 'SEP', 'TPO', 'PTR',
 ]);
 
 const HYDROPHOBIC_RES = new Set(['ALA', 'VAL', 'ILE', 'LEU', 'MET', 'PHE', 'TRP', 'PRO', 'TYR']);
@@ -354,20 +395,55 @@ export function extractDockingAtomsFromPDB(pdbText, centerOffset = { x: 0, y: 0,
         }
     }
 
-    // Pick best drug-like co-crystallized ligand (6..80 heavy atoms) if present
+    // Pick best drug-like co-crystallized ligand (6..80 heavy atoms) ranked by burial inside protein pocket
+    // (prevents surface lipids/detergents or peripheral cofactors from outranking buried orthosteric ligands)
     let coLigandPocket = null;
-    let bestSize = 0;
-    for (const grp of hetGroups.values()) {
-        const n = grp.pts.length;
-        if (n >= 6 && n <= 80 && n > bestSize) {
-            bestSize = n;
+    if (hetGroups.size > 0 && atoms.length > 0) {
+        const protGrid = buildSpatialGrid(atoms, 4.5);
+        let bestScore = -Infinity;
+
+        for (const grp of hetGroups.values()) {
+            const n = grp.pts.length;
+            if (n < 6 || n > 80) continue;
+
             let sx = 0, sy = 0, sz = 0;
             for (const p of grp.pts) { sx += p.x; sy += p.y; sz += p.z; }
-            coLigandPocket = {
-                center: { x: sx / n, y: sy / n, z: sz / n },
-                resName: grp.resName,
-                atomCount: n,
-            };
+            const lx = sx / n, ly = sy / n, lz = sz / n;
+
+            // Measure burial depth: nearby protein atoms within 8 Å + 14-direction ray enclosure
+            const nearProt = protGrid.query(lx, ly, lz, 8.0);
+            if (nearProt.length < 10) continue; // Ignore detached/floating solvent or surface crystal contacts
+
+            const surrProt = protGrid.query(lx, ly, lz, 13.0);
+            let enclosedDirs = 0;
+            for (let d = 0; d < ENCLOSURE_DIRS.length; d++) {
+                const [dx, dy, dz] = ENCLOSURE_DIRS[d];
+                for (let i = 0; i < surrProt.length; i++) {
+                    const a = surrProt[i];
+                    const vx = a.x - lx, vy = a.y - ly, vz = a.z - lz;
+                    const proj = vx * dx + vy * dy + vz * dz;
+                    if (proj > 2.2 && proj < 13.0) {
+                        const perpSq = (vx * vx + vy * vy + vz * vz) - proj * proj;
+                        if (perpSq < 12.25) {
+                            enclosedDirs++;
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // Favor deeply enclosed pockets + classic small-molecule drug size (10..48 heavy atoms)
+            const sizeBonus = (n >= 10 && n <= 48) ? 6.0 : (n < 10 ? 2.0 : 3.0);
+            const score = enclosedDirs * 4.0 + Math.min(nearProt.length, 80) * 0.25 + sizeBonus;
+            if (score > bestScore) {
+                bestScore = score;
+                coLigandPocket = {
+                    center: { x: lx, y: ly, z: lz },
+                    resName: grp.resName,
+                    atomCount: n,
+                    enclosedDirs,
+                };
+            }
         }
     }
 
@@ -1454,6 +1530,7 @@ async function runAutoDockVina(
         const cx = pocket.center.x + (centerOffset?.x || 0);
         const cy = pocket.center.y + (centerOffset?.y || 0);
         const cz = pocket.center.z + (centerOffset?.z || 0);
+        const boxSize = Math.max(14, Math.min(32, Math.round(pocket.size || 22)));
         const exVal = exhaustiveness ?? cfg.exhaustiveness;
 
         onStageProgress?.({ progress: 15, stage: 'running_vina' });
@@ -1464,9 +1541,9 @@ async function runAutoDockVina(
                 '--center_x', cx.toFixed(3),
                 '--center_y', cy.toFixed(3),
                 '--center_z', cz.toFixed(3),
-                '--size_x', '22',
-                '--size_y', '22',
-                '--size_z', '22',
+                '--size_x', String(boxSize),
+                '--size_y', String(boxSize),
+                '--size_z', String(boxSize),
                 '--cpu', String(cfg.vinaCpu),
                 '--seed', String(cfg.vinaSeed),
                 '--exhaustiveness', String(exVal),
@@ -1484,8 +1561,9 @@ async function runAutoDockVina(
 
         onStageProgress?.({ progress: 96, stage: 'analyzing_interactions' });
         const outText = fs.readFileSync(outPdbqtPath, 'utf8');
+        const contactRadius = Math.max(16.5, boxSize * 0.8);
         const pocketAtoms = allProteinAtoms.filter(
-            (a) => Math.hypot(a.x - pocket.center.x, a.y - pocket.center.y, a.z - pocket.center.z) <= 16.5
+            (a) => Math.hypot(a.x - pocket.center.x, a.y - pocket.center.y, a.z - pocket.center.z) <= contactRadius
         );
         const pocketGrid = buildSpatialGrid(pocketAtoms.length ? pocketAtoms : allProteinAtoms, 4.0);
         const poses = parseVinaOutputPdbqt(outText, ligand, centerOffset, pocketGrid, pdbqtToOrig);
@@ -1498,7 +1576,7 @@ async function runAutoDockVina(
 /**
  * Fast cache lookup for a single docking request (bypasses the 3-slot CPU queue on hit).
  */
-export async function lookupCachedSingleDock({ smiles, ligandName = null, seqHash = null }) {
+export async function lookupCachedSingleDock({ smiles, ligandName = null, seqHash = null, gridBox = null }) {
     if (!smiles || !seqHash) return null;
     try {
         const parsed = parseSMILES(smiles);
@@ -1506,7 +1584,7 @@ export async function lookupCachedSingleDock({ smiles, ligandName = null, seqHas
         const hasRealPdb = fs.existsSync(pdbPath);
         const tools = await checkDockingTools();
         const engineTag = tools.vinaReady && hasRealPdb ? 'vina' : 'prelim';
-        const cacheKey = buildDockingCacheKey({ seqHash, ligandSmiles: parsed.smiles, engineTag });
+        const cacheKey = buildDockingCacheKey({ seqHash, ligandSmiles: parsed.smiles, engineTag, gridBox });
         const cached = await getDockingCache(cacheKey);
         if (!cached) return null;
         return {
@@ -1529,11 +1607,13 @@ export async function runMolecularDocking({
     centerOffset = { x: 0, y: 0, z: 0 },
     isAlphaFold = false,
     fallbackStructure = null,
+    gridBox = null,
     forceRefresh = false,
     onProgress = null,
 }) {
     const startedAt = Date.now();
     const ligand = prepareLigandForDocking(smiles);
+    const customPocket = normalizeCustomGridBox(gridBox);
 
     if (ligand.heavyAtoms.length === 0) {
         throw new Error('Ligand must contain at least 1 heavy atom');
@@ -1544,7 +1624,12 @@ export async function runMolecularDocking({
     const hasRealPdb = Boolean(pdbPath && fs.existsSync(pdbPath));
     const tools = await checkDockingTools();
     const expectedEngineTag = tools.vinaReady && hasRealPdb ? 'vina' : 'prelim';
-    const cacheKey = buildDockingCacheKey({ seqHash, ligandSmiles: ligand.smiles, engineTag: expectedEngineTag });
+    const cacheKey = buildDockingCacheKey({
+        seqHash,
+        ligandSmiles: ligand.smiles,
+        engineTag: expectedEngineTag,
+        gridBox: customPocket,
+    });
 
     if (!forceRefresh && cacheKey) {
         const cached = await getDockingCache(cacheKey).catch(() => null);
@@ -1576,8 +1661,8 @@ export async function runMolecularDocking({
         throw new Error('Protein structure data not found for docking. Please import a FASTA sequence again.');
     }
 
-    // 2. Detect binding pocket
-    const pocket = detectBindingPocket(proteinData.atoms, proteinData.coLigandPocket, isAlphaFold);
+    // 2. Detect binding pocket (or use user-specified custom Grid Box)
+    const pocket = customPocket || detectBindingPocket(proteinData.atoms, proteinData.coLigandPocket, isAlphaFold);
 
     // 3. Try AutoDock Vina if installed and real PDB exists; otherwise use Built-in Heuristic Engine
     let poses = null;
@@ -1625,7 +1710,12 @@ export async function runMolecularDocking({
     };
 
     const actualEngineTag = isRealVina ? 'vina' : 'prelim';
-    const saveKey = buildDockingCacheKey({ seqHash, ligandSmiles: ligand.smiles, engineTag: actualEngineTag });
+    const saveKey = buildDockingCacheKey({
+        seqHash,
+        ligandSmiles: ligand.smiles,
+        engineTag: actualEngineTag,
+        gridBox: customPocket,
+    });
     if (saveKey && poses.length > 0) {
         await saveDockingCache({
             cacheKey: saveKey,
@@ -1652,10 +1742,12 @@ export async function runBatchMolecularDocking({
     centerOffset = { x: 0, y: 0, z: 0 },
     isAlphaFold = false,
     fallbackStructure = null,
+    gridBox = null,
     forceRefresh = false,
     onProgress = null,
 }) {
     const startedAt = Date.now();
+    const customPocket = normalizeCustomGridBox(gridBox);
     if (!Array.isArray(ligands) || ligands.length === 0) {
         throw new Error('Please provide at least 1 ligand for Batch Virtual Screening');
     }
@@ -1681,8 +1773,8 @@ export async function runBatchMolecularDocking({
         throw new Error('Protein structure data not found for batch docking. Please import a FASTA/PDB structure first.');
     }
 
-    // 2. Detect shared binding pocket ONCE for fair side-by-side comparison
-    const pocket = detectBindingPocket(proteinData.atoms, proteinData.coLigandPocket, isAlphaFold);
+    // 2. Detect shared binding pocket ONCE for fair side-by-side comparison (or use custom Grid Box)
+    const pocket = customPocket || detectBindingPocket(proteinData.atoms, proteinData.coLigandPocket, isAlphaFold);
     const tools = await checkDockingTools();
 
     const cfg = getDockingConfig();
@@ -1714,7 +1806,12 @@ export async function runBatchMolecularDocking({
             }
 
             const expectedTag = tools.vinaReady && hasRealPdb ? 'vina' : 'prelim';
-            const cacheKey = buildDockingCacheKey({ seqHash, ligandSmiles: ligand.smiles, engineTag: expectedTag });
+            const cacheKey = buildDockingCacheKey({
+                seqHash,
+                ligandSmiles: ligand.smiles,
+                engineTag: expectedTag,
+                gridBox: customPocket,
+            });
             if (!forceRefresh && cacheKey) {
                 const cachedHit = await getDockingCache(cacheKey).catch(() => null);
                 if (cachedHit && cachedHit.poses?.length > 0) {
@@ -1795,7 +1892,12 @@ export async function runBatchMolecularDocking({
                     : 'Preliminary heuristic estimate for educational visualization (install vina + obabel to enable AutoDock Vina)',
             };
 
-            const saveKey = buildDockingCacheKey({ seqHash, ligandSmiles: ligand.smiles, engineTag: isRealVina ? 'vina' : 'prelim' });
+            const saveKey = buildDockingCacheKey({
+                seqHash,
+                ligandSmiles: ligand.smiles,
+                engineTag: isRealVina ? 'vina' : 'prelim',
+                gridBox: customPocket,
+            });
             if (saveKey && poses.length > 0) {
                 await saveDockingCache({
                     cacheKey: saveKey,
