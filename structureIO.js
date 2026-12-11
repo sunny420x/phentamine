@@ -26,7 +26,7 @@ import {
 
 // --- MDL V2000 (.sdf / .mol) Serialization ---
 
-function sanitizeTitle(str, fallback = 'PhetamineMolecule') {
+function sanitizeTitle(str, fallback = 'PentamineMolecule') {
     const clean = String(str || fallback).replace(/[\r\n]+/g, ' ').trim();
     return clean.slice(0, 78) || fallback;
 }
@@ -34,10 +34,10 @@ function sanitizeTitle(str, fallback = 'PhetamineMolecule') {
 /**
  * Serializes a single 3D molecule ({ atoms, bonds }) into an MDL V2000 Molblock.
  */
-export function serializeMolblockV2000({ name = 'PhetamineMolecule', atoms = [], bonds = [] }) {
+export function serializeMolblockV2000({ name = 'PentamineMolecule', atoms = [], bonds = [] }) {
     const lines = [
         sanitizeTitle(name),
-        '  Phetamine3D          3D',
+        '  Pentamine3D          3D',
         '',
         `${String(atoms.length).padStart(3, ' ')}${String(bonds.length).padStart(3, ' ')}  0  0  0  0  0  0  0  0999 V2000`,
     ];
@@ -401,7 +401,7 @@ function buildLigandPdbBlock(atoms, bonds, { startSerial = 1, offset = { x: 0, y
         }));
     });
 
-    // Write CONECT records for ligand bonds so ChimeraX/PyMOL/Phetamine preserve exact bonding
+    // Write CONECT records for ligand bonds so ChimeraX/PyMOL/Pentamine preserve exact bonding
     const adjMap = new Map();
     for (const b of bonds || []) {
         const s1 = serialByIdx[b.from];
@@ -425,15 +425,15 @@ function buildLigandPdbBlock(atoms, bonds, { startSerial = 1, offset = { x: 0, y
 /**
  * Serializes a standalone small molecule into PDB format with REMARK metadata & CONECT records.
  */
-export function serializeSmallMoleculePDB({ name = 'PhetamineMolecule', iupacName = '', smiles = '', atoms = [], bonds = [] }) {
+export function serializeSmallMoleculePDB({ name = 'PentamineMolecule', iupacName = '', smiles = '', atoms = [], bonds = [] }) {
     const lines = [
         `HEADER    SMALL MOLECULE                          01-JAN-26   PHET`,
         `TITLE     ${sanitizeTitle(iupacName || name, 'SMALL MOLECULE')}`,
-        `REMARK 900 PHETAMINE KIND: MOLECULE`,
-        `REMARK 900 PHETAMINE NAME: ${sanitizeTitle(name)}`,
+        `REMARK 900 Pentamine KIND: MOLECULE`,
+        `REMARK 900 Pentamine NAME: ${sanitizeTitle(name)}`,
     ];
-    if (iupacName) lines.push(`REMARK 900 PHETAMINE IUPAC_NAME: ${sanitizeTitle(iupacName)}`);
-    if (smiles) lines.push(`REMARK 900 PHETAMINE SMILES: ${smiles}`);
+    if (iupacName) lines.push(`REMARK 900 Pentamine IUPAC_NAME: ${sanitizeTitle(iupacName)}`);
+    if (smiles) lines.push(`REMARK 900 Pentamine SMILES: ${smiles}`);
 
     lines.push(...buildLigandPdbBlock(atoms, bonds, { startSerial: 1, resName: 'LIG', chainId: 'A' }));
     lines.push('END');
@@ -443,7 +443,7 @@ export function serializeSmallMoleculePDB({ name = 'PhetamineMolecule', iupacNam
 /**
  * Serializes a Protein (or full Protein + Docked Ligand Complex) into standard PDB format.
  * Uses the full all-atom cached PDB if available on disk, shifting the docked ligand back by +centerOffset
- * so the complex opens accurately in PyMOL, ChimeraX, Discovery Studio, PLIP, and Phetamine!
+ * so the complex opens accurately in PyMOL, ChimeraX, Discovery Studio, PLIP, and Pentamine!
  */
 export function serializeProteinOrComplexPDB({
     seqHash = null,
@@ -452,19 +452,19 @@ export function serializeProteinOrComplexPDB({
     dockedLigand = null, // { name, smiles, pose, engine, pocketSource }
 }) {
     const remarks = [
-        `REMARK 900 PHETAMINE KIND: ${dockedLigand ? 'COMPLEX' : 'PROTEIN'}`,
-        `REMARK 900 PHETAMINE PROTEIN_NAME: ${sanitizeTitle(protein.name || 'Protein')}`,
+        `REMARK 900 Pentamine KIND: ${dockedLigand ? 'COMPLEX' : 'PROTEIN'}`,
+        `REMARK 900 Pentamine PROTEIN_NAME: ${sanitizeTitle(protein.name || 'Protein')}`,
     ];
-    if (protein.uniprotId) remarks.push(`REMARK 900 PHETAMINE UNIPROT_ID: ${protein.uniprotId}`);
-    if (protein.pdbId) remarks.push(`REMARK 900 PHETAMINE PDB_ID: ${protein.pdbId}`);
-    if (protein.source) remarks.push(`REMARK 900 PHETAMINE SOURCE: ${protein.source}`);
+    if (protein.uniprotId) remarks.push(`REMARK 900 Pentamine UNIPROT_ID: ${protein.uniprotId}`);
+    if (protein.pdbId) remarks.push(`REMARK 900 Pentamine PDB_ID: ${protein.pdbId}`);
+    if (protein.source) remarks.push(`REMARK 900 Pentamine SOURCE: ${protein.source}`);
 
     if (dockedLigand) {
-        remarks.push(`REMARK 900 PHETAMINE LIGAND_NAME: ${sanitizeTitle(dockedLigand.name || 'Ligand')}`);
-        if (dockedLigand.smiles) remarks.push(`REMARK 900 PHETAMINE LIGAND_SMILES: ${dockedLigand.smiles}`);
-        if (dockedLigand.pose?.score !== undefined) remarks.push(`REMARK 900 PHETAMINE DOCK_SCORE: ${dockedLigand.pose.score}`);
-        if (dockedLigand.engine) remarks.push(`REMARK 900 PHETAMINE DOCK_ENGINE: ${dockedLigand.engine}`);
-        if (dockedLigand.pocketSource) remarks.push(`REMARK 900 PHETAMINE POCKET_SOURCE: ${dockedLigand.pocketSource}`);
+        remarks.push(`REMARK 900 Pentamine LIGAND_NAME: ${sanitizeTitle(dockedLigand.name || 'Ligand')}`);
+        if (dockedLigand.smiles) remarks.push(`REMARK 900 Pentamine LIGAND_SMILES: ${dockedLigand.smiles}`);
+        if (dockedLigand.pose?.score !== undefined) remarks.push(`REMARK 900 Pentamine DOCK_SCORE: ${dockedLigand.pose.score}`);
+        if (dockedLigand.engine) remarks.push(`REMARK 900 Pentamine DOCK_ENGINE: ${dockedLigand.engine}`);
+        if (dockedLigand.pocketSource) remarks.push(`REMARK 900 Pentamine POCKET_SOURCE: ${dockedLigand.pocketSource}`);
     }
 
     const pdbPath = seqHash ? path.join(PDB_CACHE_DIR, `${seqHash}.pdb`) : null;
@@ -568,8 +568,8 @@ function parsePdbRemarks(pdbText) {
     const meta = {};
     let title = '';
     for (const line of pdbText.split(/\r?\n/)) {
-        if (line.startsWith('REMARK 900 PHETAMINE ')) {
-            const rest = line.slice('REMARK 900 PHETAMINE '.length);
+        if (line.startsWith('REMARK 900 Pentamine ')) {
+            const rest = line.slice('REMARK 900 Pentamine '.length);
             const colonIdx = rest.indexOf(':');
             if (colonIdx > 0) {
                 const k = rest.slice(0, colonIdx).trim();

@@ -1,6 +1,6 @@
 /**
  * urlState.js
- * URL state serializer, parser, and deflate-raw + Base64URL codec for Phetamine.
+ * URL state serializer, parser, and deflate-raw + Base64URL codec for Pentamine.
  *
  * Supports 3 seamless URL formats (100% backward-compatible):
  *  1. Short Share Link (`?s=<8-char-id>`) -> resolved via MariaDB GET /api/share/:id
