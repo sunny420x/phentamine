@@ -106,6 +106,18 @@
                         <span id="shareLinkLabel" data-i18n="shareBtn">Share</span>
                     </button>
 
+                    <button id="workspaceBtn" class="fasta-open-btn workspace-btn is-guest glass-panel" type="button" title="Switch passphrase workspace or Guest mode">
+                        <svg id="workspaceIconLock" class="workspace-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display: none;">
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                            <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                        </svg>
+                        <svg id="workspaceIconGuest" class="workspace-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                            <circle cx="12" cy="7" r="4"></circle>
+                        </svg>
+                        <span id="workspaceBtnLabel" data-i18n="workspaceGuestShort">Guest</span>
+                    </button>
+
                     <div id="langSwitch" class="lang-switch glass-panel" role="group" aria-label="Language">
                         <button class="lang-btn active" data-lang="en" type="button">EN</button>
                         <button class="lang-btn" data-lang="th" type="button">TH</button>
@@ -128,7 +140,7 @@
                 <button id="closeErrorBannerBtn" class="error-banner-close" type="button" title="Dismiss" aria-label="Dismiss error">×</button>
             </div>
 
-            <nav class="history-strip" aria-label="Search History">
+            <nav id="historyStrip" class="history-strip" aria-label="Search History">
                 <span class="history-label" data-i18n="historyLabel">History:</span>
                 <div id="historyContainer" class="history-list">
                     <% if (!historyItems || historyItems.length === 0) { %>
@@ -531,6 +543,79 @@
             </div>
         </div>
 
+        <!-- Passphrase / Guest Workspace Modal -->
+        <div id="workspaceModalBackdrop" class="modal-backdrop workspace-modal-backdrop" aria-hidden="true">
+            <div class="workspace-modal glass-panel" role="dialog" aria-modal="true" aria-labelledby="workspaceModalTitle">
+                <div class="modal-header">
+                    <div class="workspace-modal-head">
+                        <div class="workspace-modal-icon" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+                                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+                            </svg>
+                        </div>
+                        <div>
+                            <h2 id="workspaceModalTitle" data-i18n="workspaceModalTitle">Workspace Access</h2>
+                            <p class="modal-subtitle" data-i18n="workspaceModalSubtitle">Enter a passphrase for your private molecule workspace, or continue as Guest</p>
+                        </div>
+                    </div>
+                    <button id="closeWorkspaceModalBtn" class="icon-btn" type="button" aria-label="Close dialog" style="display: none;">×</button>
+                </div>
+
+                <div class="workspace-modal-body">
+                    <div id="workspaceCurrentBadge" class="workspace-current-badge" style="display: none;"></div>
+
+                    <form id="workspaceForm" class="workspace-form" autocomplete="off">
+                        <label class="workspace-field-label" for="workspacePassphraseInput" data-i18n="workspacePassLabel">Passphrase</label>
+                        <div class="workspace-pass-wrap">
+                            <input
+                                id="workspacePassphraseInput"
+                                class="workspace-pass-input"
+                                type="password"
+                                autocomplete="current-password"
+                                spellcheck="false"
+                                maxlength="200"
+                                placeholder="Enter your private passphrase..."
+                            />
+                            <button id="workspacePassToggle" class="workspace-pass-toggle" type="button" aria-label="Show passphrase" aria-pressed="false" title="Show / Hide passphrase">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                                    <circle cx="12" cy="12" r="3"></circle>
+                                </svg>
+                            </button>
+                        </div>
+
+                        <label class="workspace-remember">
+                            <input id="workspaceRememberInput" type="checkbox" checked />
+                            <span data-i18n="workspaceRemember">Remember on this device</span>
+                        </label>
+
+                        <div id="workspaceError" class="workspace-error" role="alert" style="display: none;"></div>
+
+                        <div class="workspace-actions">
+                            <button id="workspaceSubmitBtn" class="btn-primary workspace-submit-btn" type="submit" data-i18n="workspaceEnterBtn">Enter Workspace</button>
+                            <button id="workspaceGuestBtn" class="workspace-guest-btn" type="button" data-i18n="workspaceGuestBtn">Continue as Guest</button>
+                        </div>
+                    </form>
+
+                    <div class="workspace-info-box">
+                        <div class="workspace-info-item">
+                            <span class="workspace-info-dot shared" aria-hidden="true"></span>
+                            <span data-i18n="workspaceInfoProteins">Protein Library is shared across all users and Guest mode.</span>
+                        </div>
+                        <div class="workspace-info-item">
+                            <span class="workspace-info-dot private" aria-hidden="true"></span>
+                            <span data-i18n="workspaceInfoPrivate">Molecule History &amp; Molecule Library are isolated by SHA-256 hashed passphrase (raw passphrase is never stored).</span>
+                        </div>
+                        <div class="workspace-info-item">
+                            <span class="workspace-info-dot guest" aria-hidden="true"></span>
+                            <span data-i18n="workspaceInfoGuest">Guest mode does not save molecule history and disables the Molecule Library menu.</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
         <!-- Hover Atom / Residue Tooltip -->
         <div id="atomTooltip" class="atom-tooltip glass-panel" role="status" aria-live="polite">
             <div class="tooltip-head">
@@ -545,6 +630,7 @@
     </main>
 
     <script id="initialHistoryData" type="application/json"><%- initialHistoryJson %></script>
+    <script id="initialWorkspaceData" type="application/json"><%- initialWorkspaceJson %></script>
     <script type="module" src="/js/main.js"></script>
 </body>
 </html>

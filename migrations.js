@@ -146,6 +146,35 @@ export const MIGRATIONS = [
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
         ],
     },
+    {
+        version: 7,
+        name: '007_add_workspace_key_to_search_history',
+        async up(conn) {
+            const hasCol = await columnExists(conn, 'search_history', 'workspace_key');
+            if (!hasCol) {
+                await conn.query(
+                    `ALTER TABLE search_history
+                     ADD COLUMN workspace_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'legacy' AFTER id`
+                );
+            }
+            const hasOldUnique = await indexExists(conn, 'search_history', 'uq_search_history_smiles');
+            if (hasOldUnique) {
+                await conn.query('ALTER TABLE search_history DROP INDEX uq_search_history_smiles');
+            }
+            const hasNewUnique = await indexExists(conn, 'search_history', 'uq_search_history_ws_smiles');
+            if (!hasNewUnique) {
+                await conn.query(
+                    'ALTER TABLE search_history ADD UNIQUE KEY uq_search_history_ws_smiles (workspace_key, smiles)'
+                );
+            }
+            const hasWsIdx = await indexExists(conn, 'search_history', 'idx_search_history_ws_last_used');
+            if (!hasWsIdx) {
+                await conn.query(
+                    'ALTER TABLE search_history ADD KEY idx_search_history_ws_last_used (workspace_key, last_used_at, id)'
+                );
+            }
+        },
+    },
 ];
 
 function computeMigrationChecksum(migration) {

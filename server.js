@@ -13,6 +13,10 @@ import { loadDotEnv } from './env.js';
 import {
     initDatabase,
     getDatabaseStatus,
+    GUEST_WORKSPACE_KEY,
+    normalizeWorkspaceKey,
+    deriveWorkspaceKeyFromPassphrase,
+    getWorkspaceTag,
     listHistory,
     upsertHistory,
     deleteHistoryItem,
@@ -89,13 +93,78 @@ export function createApp() {
         res.sendFile(faviconPath);
     });
 
-    // Render index.html via EJS with server-side database history data
+    const WORKSPACE_COOKIE_NAME = 'pentamine_ws';
+
+    function parseCookies(cookieHeader) {
+        const out = {};
+        if (!cookieHeader || typeof cookieHeader !== 'string') return out;
+        for (const part of cookieHeader.split(';')) {
+            const idx = part.indexOf('=');
+            if (idx <= 0) continue;
+            const k = part.slice(0, idx).trim();
+            const v = part.slice(idx + 1).trim();
+            if (!k) continue;
+            try {
+                out[k] = decodeURIComponent(v);
+            } catch {
+                out[k] = v;
+            }
+        }
+        return out;
+    }
+
+    function getRequestWorkspace(req) {
+        const headerPass = typeof req.headers['x-workspace-passphrase'] === 'string'
+            ? req.headers['x-workspace-passphrase'].trim()
+            : '';
+        if (headerPass) {
+            const key = deriveWorkspaceKeyFromPassphrase(headerPass);
+            return { key, isGuest: false, selected: true, tag: getWorkspaceTag(key) };
+        }
+
+        const cookies = parseCookies(req.headers.cookie);
+        const rawCookie = cookies[WORKSPACE_COOKIE_NAME];
+        if (!rawCookie) {
+            return { key: GUEST_WORKSPACE_KEY, isGuest: true, selected: false, tag: null };
+        }
+        if (rawCookie === GUEST_WORKSPACE_KEY) {
+            return { key: GUEST_WORKSPACE_KEY, isGuest: true, selected: true, tag: null };
+        }
+        const normalized = normalizeWorkspaceKey(rawCookie);
+        const isGuest = normalized === GUEST_WORKSPACE_KEY;
+        return { key: normalized, isGuest, selected: true, tag: getWorkspaceTag(normalized) };
+    }
+
+    function setWorkspaceCookie(req, res, value, { remember = true, maxAgeSec = 60 * 60 * 24 * 30 } = {}) {
+        const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+        const isHttps = req.secure || forwardedProto === 'https';
+        const parts = [
+            `${WORKSPACE_COOKIE_NAME}=${encodeURIComponent(value)}`,
+            'Path=/',
+            'HttpOnly',
+            'SameSite=Lax',
+        ];
+        if (maxAgeSec === 0) {
+            parts.push('Max-Age=0');
+        } else if (remember) {
+            parts.push(`Max-Age=${maxAgeSec}`);
+        }
+        if (isHttps) {
+            parts.push('Secure');
+        }
+        res.setHeader('Set-Cookie', parts.join('; '));
+    }
+
+    // Render index.html via EJS with server-side database history data (workspace-scoped)
     app.get('/', async (req, res) => {
+        const ws = getRequestWorkspace(req);
         let historyItems = [];
-        try {
-            historyItems = await listHistory(40);
-        } catch (err) {
-            console.warn('[DB] Failed to preload history on /:', err.message);
+        if (!ws.isGuest) {
+            try {
+                historyItems = await listHistory(40, ws.key);
+            } catch (err) {
+                console.warn('[DB] Failed to preload history on /:', err.message);
+            }
         }
 
         const rawPublicUrl = (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
@@ -106,6 +175,12 @@ export function createApp() {
         const siteOrigin = rawPublicUrl || `${proto}://${host}`;
 
         const initialHistoryJson = JSON.stringify(historyItems).replace(/</g, '\\u003c');
+        const initialWorkspaceJson = JSON.stringify({
+            selected: ws.selected,
+            isGuest: ws.isGuest,
+            tag: ws.tag,
+        }).replace(/</g, '\\u003c');
+        res.set('Cache-Control', 'no-store');
         res.render('index.html', {
             title: 'Pentamine — 3D Molecular & Docking Studio',
             description: 'Interactive 3D molecular viewer, human receptor affinity profiler (ChEMBL), FASTA/PDB protein viewer, molecular docking & Gemini AI pocket analysis.',
@@ -113,11 +188,13 @@ export function createApp() {
             ogImageUrl: `${siteOrigin}/og-image.png`,
             historyItems,
             initialHistoryJson,
+            initialWorkspaceJson,
         });
     });
 
     // Render 2D Molecule Sketcher (/draw)
     app.get('/draw', (req, res) => {
+        const ws = getRequestWorkspace(req);
         const rawPublicUrl = (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
         const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
         const proto = forwardedProto || req.protocol || 'http';
@@ -125,12 +202,77 @@ export function createApp() {
         const host = forwardedHost || req.get('host') || 'localhost:3000';
         const siteOrigin = rawPublicUrl || `${proto}://${host}`;
 
+        const initialWorkspaceJson = JSON.stringify({
+            selected: ws.selected,
+            isGuest: ws.isGuest,
+            tag: ws.tag,
+        }).replace(/</g, '\\u003c');
+        res.set('Cache-Control', 'no-store');
         res.render('draw.html', {
             title: 'Pentamine — 2D Molecule Sketcher',
             description: 'Draw custom 2D chemical structures with angle snapping, ring templates, live IUPAC & SMILES resolution, and 1-click export to 3D Studio and AutoDock Vina.',
             ogUrl: `${siteOrigin}/draw`,
             ogImageUrl: `${siteOrigin}/og-image.png`,
+            initialWorkspaceJson,
         });
+    });
+
+    // --- Workspace / Passphrase Session API ---
+
+    app.get('/api/workspace', (req, res) => {
+        const ws = getRequestWorkspace(req);
+        res.set('Cache-Control', 'no-store');
+        res.json({
+            selected: ws.selected,
+            isGuest: ws.isGuest,
+            tag: ws.tag,
+        });
+    });
+
+    app.post('/api/workspace/select', async (req, res) => {
+        const rawMode = typeof req.body?.mode === 'string' ? req.body.mode.trim().toLowerCase() : '';
+        const remember = req.body?.remember !== false;
+
+        if (rawMode === 'guest') {
+            setWorkspaceCookie(req, res, GUEST_WORKSPACE_KEY, { remember });
+            res.set('Cache-Control', 'no-store');
+            return res.json({
+                selected: true,
+                isGuest: true,
+                tag: null,
+                history: [],
+            });
+        }
+
+        const passphrase = typeof req.body?.passphrase === 'string' ? req.body.passphrase.trim() : '';
+        if (!passphrase || passphrase.length > 200) {
+            return res.status(400).json({ error: 'Please enter a passphrase (1–200 characters)' });
+        }
+
+        const wsKey = deriveWorkspaceKeyFromPassphrase(passphrase);
+        const tag = getWorkspaceTag(wsKey);
+        setWorkspaceCookie(req, res, wsKey, { remember });
+
+        let history = [];
+        try {
+            history = await listHistory(50, wsKey);
+        } catch (err) {
+            console.warn('[DB] Failed to load workspace history:', err.message);
+        }
+
+        res.set('Cache-Control', 'no-store');
+        return res.json({
+            selected: true,
+            isGuest: false,
+            tag,
+            history,
+        });
+    });
+
+    app.post('/api/workspace/reset', (req, res) => {
+        setWorkspaceCookie(req, res, '', { maxAgeSec: 0 });
+        res.set('Cache-Control', 'no-store');
+        res.json({ selected: false, isGuest: true, tag: null });
     });
 
     // Reverse lookup: SMILES -> IUPAC Name (PubChem PUG REST + NCI CACTUS fallback, cached)
@@ -229,12 +371,13 @@ export function createApp() {
     // --- IUPAC -> SMILES Resolver API ---
 
     app.get('/api/resolve', async (req, res) => {
+        const ws = getRequestWorkspace(req);
         const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
         if (!query || query.length > 500) {
             return res.status(400).json({ error: 'Please enter an IUPAC name (1–500 characters)' });
         }
 
-        const resolved = await resolveIUPACToSMILES(query);
+        const resolved = await resolveIUPACToSMILES(query, { workspaceKey: ws.key });
         res.set('Cache-Control', 'no-store');
         if (!resolved) {
             return res.status(404).json({
@@ -245,12 +388,13 @@ export function createApp() {
     });
 
     app.post('/api/resolve', async (req, res) => {
+        const ws = getRequestWorkspace(req);
         const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
         if (!query || query.length > 500) {
             return res.status(400).json({ error: 'Please enter an IUPAC name (1–500 characters)' });
         }
 
-        const resolved = await resolveIUPACToSMILES(query);
+        const resolved = await resolveIUPACToSMILES(query, { workspaceKey: ws.key });
         res.set('Cache-Control', 'no-store');
         if (!resolved) {
             return res.status(404).json({
@@ -332,14 +476,14 @@ export function createApp() {
         return { allowed: true, retryAfterSec: 0, limit };
     }
 
-    async function prepareSingleDockInput(body) {
+    async function prepareSingleDockInput(body, workspaceKey = GUEST_WORKSPACE_KEY) {
         let smiles = typeof body?.smiles === 'string' ? body.smiles.trim() : '';
         let ligandName = typeof body?.ligandName === 'string' ? body.ligandName.trim() : null;
         let resolvedMeta = null;
 
         if (!smiles && typeof body?.iupacQuery === 'string' && body.iupacQuery.trim()) {
             const q = body.iupacQuery.trim();
-            const resolved = await resolveIUPACToSMILES(q);
+            const resolved = await resolveIUPACToSMILES(q, { workspaceKey });
             if (!resolved) {
                 const err = new Error(`No structure found for IUPAC name "${q}". Please check the spelling.`);
                 err.statusCode = 404;
@@ -369,7 +513,7 @@ export function createApp() {
         };
     }
 
-    async function prepareBatchDockInput(body) {
+    async function prepareBatchDockInput(body, workspaceKey = GUEST_WORKSPACE_KEY) {
         const rawItems = Array.isArray(body?.items) ? body.items : [];
         if (rawItems.length === 0) {
             const err = new Error('Please provide at least 1 ligand for Batch Virtual Screening');
@@ -391,7 +535,7 @@ export function createApp() {
             const query = typeof entry?.query === 'string' ? entry.query.trim() : '';
 
             if (!smiles && query) {
-                const resolved = await resolveIUPACToSMILES(query);
+                const resolved = await resolveIUPACToSMILES(query, { workspaceKey });
                 if (resolved?.smiles) {
                     smiles = resolved.smiles;
                     ligandName = ligandName || resolved.iupacName || query;
@@ -444,9 +588,10 @@ export function createApp() {
         }
 
         try {
+            const ws = getRequestWorkspace(req);
             const isBatch = req.body?.kind === 'batch' || Array.isArray(req.body?.items);
             if (isBatch) {
-                const prepared = await prepareBatchDockInput(req.body);
+                const prepared = await prepareBatchDockInput(req.body, ws.key);
                 const { snapshot } = enqueueDockJob({
                     kind: 'batch',
                     ligandName: `${prepared.ligands.length} ligands`,
@@ -457,7 +602,7 @@ export function createApp() {
                 return res.status(202).json(snapshot);
             }
 
-            const prepared = await prepareSingleDockInput(req.body);
+            const prepared = await prepareSingleDockInput(req.body, ws.key);
             // Fast path: return DB-cached docking result immediately without occupying a Vina CPU slot!
             if (!prepared.forceRefresh && prepared.seqHash) {
                 const cached = await lookupCachedSingleDock(prepared);
@@ -530,7 +675,8 @@ export function createApp() {
             });
         }
         try {
-            const prepared = await prepareSingleDockInput(req.body);
+            const ws = getRequestWorkspace(req);
+            const prepared = await prepareSingleDockInput(req.body, ws.key);
             const { donePromise } = enqueueDockJob({
                 kind: 'single',
                 ligandName: prepared.ligandName || prepared.smiles,
@@ -562,7 +708,8 @@ export function createApp() {
             });
         }
         try {
-            const prepared = await prepareBatchDockInput(req.body);
+            const ws = getRequestWorkspace(req);
+            const prepared = await prepareBatchDockInput(req.body, ws.key);
             const { donePromise } = enqueueDockJob({
                 kind: 'batch',
                 ligandName: `${prepared.ligands.length} ligands`,
@@ -690,10 +837,12 @@ export function createApp() {
             }
 
             // Automatically persist imported structures into MariaDB/MySQL Library
+            // Proteins are shared globally; small-molecule history is scoped per passphrase (skipped in Guest mode)
+            const ws = getRequestWorkspace(req);
             try {
                 if (result?.kind === 'protein' && result.seqHash) {
                     await upsertProteinLibrary(result);
-                } else if (result?.kind === 'molecule' && result.smiles) {
+                } else if (result?.kind === 'molecule' && result.smiles && !ws.isGuest) {
                     const info = computeMoleculeInfo(result.molecule);
                     await upsertHistory({
                         smiles: result.smiles,
@@ -701,6 +850,7 @@ export function createApp() {
                         name: result.name,
                         formula: info.formulaPretty,
                         molecularWeight: Number(info.molecularWeight.toFixed(2)),
+                        workspaceKey: ws.key,
                     });
                 }
             } catch {
@@ -719,13 +869,14 @@ export function createApp() {
     // --- Database Library API (Molecules & Proteins Folders) ---
 
     app.get('/api/library', async (req, res) => {
+        const ws = getRequestWorkspace(req);
         const limit = req.query.limit ?? 100;
         const [molecules, proteins] = await Promise.all([
-            listHistory(limit),
+            ws.isGuest ? Promise.resolve([]) : listHistory(limit, ws.key),
             listProteinLibrary(limit),
         ]);
         res.set('Cache-Control', 'no-store');
-        res.json({ molecules, proteins });
+        res.json({ molecules, proteins, isGuest: ws.isGuest });
     });
 
     app.get('/api/library/proteins/search', async (req, res) => {
@@ -822,16 +973,23 @@ export function createApp() {
         return res.json({ deleted: true, id });
     });
 
-    // --- Search History REST API (MariaDB / MySQL) ---
+    // --- Search History REST API (MariaDB / MySQL — Passphrase-isolated; Disabled in Guest Mode) ---
 
     app.get('/api/history', async (req, res) => {
+        const ws = getRequestWorkspace(req);
         const limit = req.query.limit ?? 50;
-        const items = await listHistory(limit);
+        const items = ws.isGuest ? [] : await listHistory(limit, ws.key);
         res.set('Cache-Control', 'no-store');
-        res.json({ items });
+        res.json({ items, isGuest: ws.isGuest });
     });
 
     app.post('/api/history', async (req, res) => {
+        const ws = getRequestWorkspace(req);
+        if (ws.isGuest) {
+            res.set('Cache-Control', 'no-store');
+            return res.json({ item: null, saved: false, isGuest: true });
+        }
+
         const rawSmiles = typeof req.body?.smiles === 'string' ? req.body.smiles.trim() : '';
         if (!rawSmiles || rawSmiles.length > 2000) {
             return res.status(400).json({ error: 'SMILES is required (1-2000 chars)' });
@@ -861,25 +1019,34 @@ export function createApp() {
             name,
             formula,
             molecularWeight,
+            workspaceKey: ws.key,
         });
 
         res.set('Cache-Control', 'no-store');
-        return res.json({ item });
+        return res.json({ item, saved: true, isGuest: false });
     });
 
     app.delete('/api/history', async (req, res) => {
-        const deletedCount = await clearAllHistory();
+        const ws = getRequestWorkspace(req);
+        if (ws.isGuest) {
+            return res.status(403).json({ error: 'Molecule history is disabled in Guest mode', isGuest: true });
+        }
+        const deletedCount = await clearAllHistory(ws.key);
         res.set('Cache-Control', 'no-store');
         res.json({ cleared: true, deletedCount });
     });
 
     app.delete('/api/history/:id', async (req, res) => {
+        const ws = getRequestWorkspace(req);
+        if (ws.isGuest) {
+            return res.status(403).json({ error: 'Molecule history is disabled in Guest mode', isGuest: true });
+        }
         const id = Number.parseInt(req.params.id, 10);
         if (!Number.isInteger(id) || String(id) !== req.params.id) {
             return res.status(400).json({ error: 'Invalid history ID' });
         }
 
-        const deleted = await deleteHistoryItem(id);
+        const deleted = await deleteHistoryItem(id, ws.key);
         if (!deleted) {
             return res.status(404).json({ error: 'History item not found' });
         }

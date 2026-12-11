@@ -21,6 +21,12 @@ import {
     resolveAppStateFromSearch,
 } from './urlState.js';
 import { initTheme, toggleTheme, updateThemeToggleButton, watchSystemTheme } from './theme.js';
+import {
+    initWorkspaceController,
+    isGuestMode,
+    openWorkspaceModal,
+    updateWorkspaceUI,
+} from './workspace.js';
 
 // DOM Elements
 const canvas = document.getElementById('mainCanvas');
@@ -32,6 +38,7 @@ const errorBanner = document.getElementById('errorBanner');
 const errorText = document.getElementById('errorText');
 const closeErrorBannerBtn = document.getElementById('closeErrorBannerBtn');
 const topBarEl = document.querySelector('.top-bar');
+const historyStrip = document.getElementById('historyStrip');
 const historyContainer = document.getElementById('historyContainer');
 const clearHistoryBtn = document.getElementById('clearHistoryBtn');
 const historyScrollGroup = document.getElementById('historyScrollGroup');
@@ -305,6 +312,7 @@ function applyStaticTranslations() {
         toLightLabel: t('themeToLight'),
         toDarkLabel: t('themeToDark'),
     });
+    updateWorkspaceUI();
 }
 
 function refreshAllVisibleTranslations() {
@@ -715,6 +723,12 @@ async function resolveIUPAC(query) {
 }
 
 async function fetchHistory() {
+    if (isGuestMode()) {
+        historyApiAvailable = true;
+        historyItems = [];
+        renderHistoryPills();
+        return;
+    }
     try {
         const res = await fetch('/api/history?limit=40', { cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -730,6 +744,7 @@ async function fetchHistory() {
 }
 
 async function saveSearchToHistory({ smiles, iupacName, name, info }) {
+    if (isGuestMode()) return;
     try {
         const payload = {
             smiles,
@@ -761,6 +776,7 @@ async function saveSearchToHistory({ smiles, iupacName, name, info }) {
 }
 
 async function deleteHistoryById(id) {
+    if (isGuestMode()) return;
     try {
         const res = await fetch(`/api/history/${encodeURIComponent(id)}`, {
             method: 'DELETE',
@@ -774,6 +790,7 @@ async function deleteHistoryById(id) {
 }
 
 async function clearAllHistory() {
+    if (isGuestMode()) return;
     try {
         const res = await fetch('/api/history', { method: 'DELETE' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1212,18 +1229,18 @@ function renderProteinDockingTab(protein) {
     });
     section.appendChild(form);
 
-    // 2. Quick-pick Ligands from SQLite History (or starter suggestions if history is empty)
+    // 2. Quick-pick Ligands from History (or starter suggestions if Guest / empty)
     const histTitle = document.createElement('div');
     histTitle.className = 'dock-sub-title';
-    histTitle.textContent = historyItems.length > 0
-        ? t('selectFromHistory')
-        : t('noHistoryTryStarter');
+    histTitle.textContent = isGuestMode()
+        ? t('dockPickerGuestHint')
+        : (historyItems.length > 0 ? t('selectFromHistory') : t('noHistoryTryStarter'));
     section.appendChild(histTitle);
 
     const pickerList = document.createElement('div');
     pickerList.className = 'dock-picker-list';
 
-    const quickList = historyItems.length > 0
+    const quickList = (!isGuestMode() && historyItems.length > 0)
         ? historyItems.slice(0, 12).map((it) => ({
             label: it.iupacName || it.name || it.smiles,
             smiles: it.smiles,
@@ -1498,7 +1515,7 @@ function renderProteinDockingTab(protein) {
         fromHistBtn.type = 'button';
         fromHistBtn.className = 'batch-fill-btn';
         fromHistBtn.textContent = t('fromHistoryBtn');
-        fromHistBtn.disabled = isDocking || historyItems.length === 0;
+        fromHistBtn.disabled = isDocking || isGuestMode() || historyItems.length === 0;
         fromHistBtn.addEventListener('click', () => {
             batchInputDraft = historyItems.slice(0, 12).map((it) => it.iupacName || it.name || it.smiles).join('\n');
             ta.value = batchInputDraft;
@@ -2910,6 +2927,9 @@ async function openLibraryModal() {
     if (!libraryModalBackdrop) return;
     closeExportMenu();
     closeFastaModal();
+    if (isGuestMode() && libraryActiveFolder === 'molecules') {
+        libraryActiveFolder = 'proteins';
+    }
     libraryModalBackdrop.classList.add('open');
     libraryModalBackdrop.setAttribute('aria-hidden', 'false');
     await fetchLibraryData();
@@ -3099,7 +3119,12 @@ async function importOnlineProteinToLibrary(item, { openOnCanvas = false } = {})
 function renderLibraryModal() {
     if (!libraryItemsGrid) return;
 
-    if (libraryMolCount) libraryMolCount.textContent = String(libraryMolecules.length);
+    const guest = isGuestMode();
+    if (guest && libraryActiveFolder === 'molecules') {
+        libraryActiveFolder = 'proteins';
+    }
+
+    if (libraryMolCount) libraryMolCount.textContent = guest ? '—' : String(libraryMolecules.length);
     if (libraryProtCount) libraryProtCount.textContent = String(libraryProteins.length);
 
     const isOnline = libraryActiveFolder === 'online';
@@ -3108,7 +3133,12 @@ function renderLibraryModal() {
     libraryItemsGrid.classList.toggle('online-list', isOnline);
 
     libraryFolderButtons.forEach((btn) => {
-        const isActive = btn.dataset.folder === libraryActiveFolder;
+        const isMolFolder = btn.dataset.folder === 'molecules';
+        const isDisabled = guest && isMolFolder;
+        btn.disabled = isDisabled;
+        btn.classList.toggle('is-disabled', isDisabled);
+        btn.title = isDisabled ? t('libraryMoleculesGuestDisabled') : '';
+        const isActive = !isDisabled && btn.dataset.folder === libraryActiveFolder;
         btn.classList.toggle('active', isActive);
         btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
     });
@@ -3515,6 +3545,30 @@ function scrollHistoryBy(direction) {
 
 function renderHistoryPills() {
     historyContainer.innerHTML = '';
+
+    const guest = isGuestMode();
+    historyStrip?.classList.toggle('is-guest-disabled', guest);
+
+    if (guest) {
+        clearHistoryBtn.style.display = 'none';
+        const notice = document.createElement('div');
+        notice.className = 'history-guest-notice';
+
+        const text = document.createElement('span');
+        text.textContent = t('historyGuestDisabled');
+        notice.appendChild(text);
+
+        const unlockBtn = document.createElement('button');
+        unlockBtn.type = 'button';
+        unlockBtn.className = 'history-guest-unlock-btn';
+        unlockBtn.textContent = t('workspaceUnlockLink');
+        unlockBtn.addEventListener('click', () => openWorkspaceModal({ forceRequired: false }));
+        notice.appendChild(unlockBtn);
+
+        historyContainer.appendChild(notice);
+        updateHistoryScrollControls();
+        return;
+    }
 
     if (!historyApiAvailable) {
         clearHistoryBtn.style.display = 'none';
@@ -4053,6 +4107,7 @@ themeToggleBtn?.addEventListener('click', () => {
         toLightLabel: t('themeToLight'),
         toDarkLabel: t('themeToDark'),
     });
+    updateWorkspaceUI();
 });
 
 watchSystemTheme(() => {
@@ -4060,6 +4115,7 @@ watchSystemTheme(() => {
         toLightLabel: t('themeToLight'),
         toDarkLabel: t('themeToDark'),
     });
+    updateWorkspaceUI();
 });
 
 // Export Dropdown interactions
@@ -4100,6 +4156,7 @@ libraryModalBackdrop?.addEventListener('click', (e) => {
 libraryFolderButtons.forEach((btn) => {
     btn.addEventListener('click', () => {
         const f = btn.dataset.folder;
+        if (f === 'molecules' && isGuestMode()) return;
         libraryActiveFolder = (f === 'proteins' || f === 'online') ? f : 'molecules';
         setLibraryStatus(null);
         renderLibraryModal();
@@ -4256,18 +4313,54 @@ async function boot() {
     applyStaticTranslations();
     initFastaSamples();
     fetchGeminiModelsConfig();
+
+    let urlRestoredOnBoot = false;
+
+    await initWorkspaceController({
+        t,
+        onWorkspaceChange: async (nextState, { history, isInitial }) => {
+            historyApiAvailable = true;
+            historyItems = nextState.isGuest ? [] : (Array.isArray(history) ? history : []);
+            libraryMolecules = [...historyItems];
+            if (nextState.isGuest && libraryActiveFolder === 'molecules') {
+                libraryActiveFolder = 'proteins';
+            }
+            renderHistoryPills();
+            if (libraryModalBackdrop?.classList.contains('open')) {
+                renderLibraryModal();
+            }
+            if (currentViewKind === 'protein' && activeProteinData) {
+                renderProteinRightPanel(activeProteinData);
+            }
+            // If the user just unlocked a passphrase with existing history and no URL state was restored, load their latest molecule
+            if (!nextState.isGuest && historyItems.length > 0 && !urlRestoredOnBoot && (isInitial || activeSmiles === DEFAULT_STARTER.smiles)) {
+                const latest = historyItems[0];
+                renderFromSmiles(latest.smiles, {
+                    iupacName: latest.iupacName || latest.name || latest.smiles,
+                    name: latest.name,
+                    source: t('sqliteHistory'),
+                    recordHistory: false,
+                    replaceUrl: true,
+                });
+            }
+        },
+    });
+
     const hydrated = hydrateInitialHistory();
-    if (!hydrated) {
+    if (!hydrated || isGuestMode()) {
         await fetchHistory();
+    } else {
+        renderHistoryPills();
     }
 
     // Restore full state from URL query params (shared link or browser refresh)
     const restored = await restoreStateFromUrl({ isPopState: false });
+    urlRestoredOnBoot = Boolean(restored);
     if (restored) {
         return;
     }
 
-    if (historyItems.length > 0) {
+    if (!isGuestMode() && historyItems.length > 0) {
         const latest = historyItems[0];
         renderFromSmiles(latest.smiles, {
             iupacName: latest.iupacName || latest.name || latest.smiles,

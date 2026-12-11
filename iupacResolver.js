@@ -61,14 +61,14 @@ async function resolveViaCactusOPSIN(name) {
  * Resolves an IUPAC name to { smiles, iupacName, query, source }.
  * Returns null if all resolvers fail.
  */
-export async function resolveIUPACToSMILES(rawQuery) {
+export async function resolveIUPACToSMILES(rawQuery, { workspaceKey = null } = {}) {
     const query = (rawQuery || '').trim();
     if (!query) return null;
 
-    // 1. Check database history cache first (instant)
+    // 1. Check workspace-scoped database history cache first (instant; skipped in Guest mode)
     let cached = null;
     try {
-        cached = await findHistoryByQuery(query);
+        cached = await findHistoryByQuery(query, workspaceKey);
     } catch {
         // Non-fatal cache miss
     }

@@ -20,6 +20,12 @@ import { graphToSMILES, getAtomValenceInfo, smilesTo2DGraph } from './smilesWrit
 import { initLanguage, getLanguage, setLanguage, t } from './i18n.js';
 import { initTheme, isLightTheme, toggleTheme, updateThemeToggleButton, watchSystemTheme } from './theme.js';
 import { decodeBacktoParam, serializeStateToSmartSearch } from './urlState.js';
+import {
+    initWorkspaceController,
+    isGuestMode,
+    openWorkspaceModal,
+    updateWorkspaceUI,
+} from './workspace.js';
 
 const BOND_LEN = 56;
 const SNAP_RADIUS = 18;
@@ -95,6 +101,8 @@ const copySmilesBtn = document.getElementById('copySmilesBtn');
 const saveLibraryBtn = document.getElementById('saveLibraryBtn');
 const open3dBtn = document.getElementById('open3dBtn');
 const saveNotice = document.getElementById('drawSaveNotice');
+const drawGuestNotice = document.getElementById('drawGuestNotice');
+const drawGuestUnlockBtn = document.getElementById('drawGuestUnlockBtn');
 const angleBadge = document.getElementById('drawAngleBadge');
 const zoomOutBtn = document.getElementById('zoomOutBtn');
 const zoomResetBtn = document.getElementById('zoomResetBtn');
@@ -776,12 +784,23 @@ function onGraphChanged() {
 
     const hasMol = Boolean(currentSmiles);
     if (copySmilesBtn) copySmilesBtn.disabled = !hasMol;
-    if (saveLibraryBtn) saveLibraryBtn.disabled = !hasMol;
     if (open3dBtn) open3dBtn.disabled = !hasMol;
+    syncDrawWorkspaceUI();
 
     setSaveNotice(null);
     scheduleIupacLookup(currentSmiles);
     draw();
+}
+
+function syncDrawWorkspaceUI() {
+    const guest = isGuestMode();
+    if (saveLibraryBtn) {
+        saveLibraryBtn.disabled = guest || !currentSmiles;
+        saveLibraryBtn.title = guest ? t('drawGuestSaveDisabled') : '';
+    }
+    if (drawGuestNotice) {
+        drawGuestNotice.style.display = guest ? 'flex' : 'none';
+    }
 }
 
 function scheduleIupacLookup(smiles) {
@@ -841,6 +860,10 @@ function scheduleIupacLookup(smiles) {
 
 async function saveCurrentMoleculeToLibrary() {
     if (!currentSmiles) return;
+    if (isGuestMode()) {
+        openWorkspaceModal({ forceRequired: false });
+        return;
+    }
 
     const customName = (iupacInput?.value || '').trim();
     const finalIupac = customName || lastResolvedIupac || currentSmiles;
@@ -879,8 +902,8 @@ async function saveCurrentMoleculeToLibrary() {
     } catch (err) {
         setSaveNotice(err.message || t('drawSaveError'), 'error');
     } finally {
-        saveLibraryBtn.disabled = !currentSmiles;
         saveLibraryBtn.textContent = t('drawSaveLibraryBtn');
+        syncDrawWorkspaceUI();
     }
 }
 
@@ -2519,6 +2542,7 @@ copySmilesBtn?.addEventListener('click', async () => {
 
 saveLibraryBtn?.addEventListener('click', saveCurrentMoleculeToLibrary);
 open3dBtn?.addEventListener('click', openCurrentIn3DStudio);
+drawGuestUnlockBtn?.addEventListener('click', () => openWorkspaceModal({ forceRequired: false }));
 
 // Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
@@ -2593,6 +2617,8 @@ function applyTranslations() {
         toLightLabel: t('themeToLight'),
         toDarkLabel: t('themeToDark'),
     });
+    updateWorkspaceUI();
+    syncDrawWorkspaceUI();
     if (!currentSmiles && iupacStatus) {
         iupacStatus.textContent = t('drawEmptyHint');
     }
@@ -2633,6 +2659,15 @@ async function boot() {
     applyTranslations();
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
+
+    await initWorkspaceController({
+        t,
+        onWorkspaceChange: () => {
+            syncDrawWorkspaceUI();
+            setSaveNotice(null);
+        },
+    });
+    syncDrawWorkspaceUI();
 
     // Optional: load molecule from ?smiles=... and preserve ?backto=... history state (supports deflate-raw & plain qs)
     const params = new URLSearchParams(window.location.search);

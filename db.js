@@ -155,7 +155,49 @@ export function getDatabaseStatus() {
     };
 }
 
-// --- Search History (Molecules) ---
+// --- Workspace / Passphrase Scoping ---
+
+export const GUEST_WORKSPACE_KEY = 'guest';
+const WORKSPACE_KEY_RE = /^[a-f0-9]{64}$/;
+
+/**
+ * Validates a workspace key token (cookie/header). Returns 'guest' for empty/invalid values.
+ */
+export function normalizeWorkspaceKey(raw) {
+    const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (WORKSPACE_KEY_RE.test(val)) return val;
+    return GUEST_WORKSPACE_KEY;
+}
+
+export function isGuestWorkspace(workspaceKey) {
+    return normalizeWorkspaceKey(workspaceKey) === GUEST_WORKSPACE_KEY;
+}
+
+/**
+ * Derives an irreversible full 64-hex SHA-256 workspace hash from a user passphrase.
+ * Raw passphrases are NEVER stored in MariaDB.
+ */
+export function deriveWorkspaceKeyFromPassphrase(passphrase) {
+    const clean = typeof passphrase === 'string' ? passphrase.trim() : '';
+    if (!clean) return GUEST_WORKSPACE_KEY;
+    loadDotEnv();
+    const pepper = (process.env.WORKSPACE_PEPPER || '').trim();
+    return crypto
+        .createHash('sha256')
+        .update(`${pepper}:pentamine:ws:v1:${clean}`)
+        .digest('hex');
+}
+
+/**
+ * Returns a short non-sensitive 4-char fingerprint tag for UI badges (e.g. "A3F9"), or null for Guest.
+ */
+export function getWorkspaceTag(workspaceKey) {
+    const key = normalizeWorkspaceKey(workspaceKey);
+    if (key === GUEST_WORKSPACE_KEY) return null;
+    return key.slice(0, 4).toUpperCase();
+}
+
+// --- Search History (Molecules — Isolated Per Passphrase Workspace; Disabled in Guest Mode) ---
 
 function formatHistoryRow(row) {
     if (!row) return null;
@@ -174,21 +216,26 @@ function formatHistoryRow(row) {
     };
 }
 
-export async function listHistory(limit = 50) {
+export async function listHistory(limit = 50, workspaceKey = GUEST_WORKSPACE_KEY) {
+    const wsKey = normalizeWorkspaceKey(workspaceKey);
+    if (wsKey === GUEST_WORKSPACE_KEY) return [];
     const db = await getPool();
     const safeLimit = Math.max(1, Math.min(200, Number.parseInt(limit, 10) || 50));
     const [rows] = await db.query(
         `SELECT id, smiles, iupac_name, name, formula, molecular_weight,
                 search_count, created_at, last_used_at
          FROM search_history
+         WHERE workspace_key = ?
          ORDER BY last_used_at DESC, id DESC
          LIMIT ?`,
-        [safeLimit]
+        [wsKey, safeLimit]
     );
     return rows.map(formatHistoryRow);
 }
 
-export async function findHistoryByQuery(query) {
+export async function findHistoryByQuery(query, workspaceKey = GUEST_WORKSPACE_KEY) {
+    const wsKey = normalizeWorkspaceKey(workspaceKey);
+    if (wsKey === GUEST_WORKSPACE_KEY) return null;
     const q = (query || '').trim();
     if (!q) return null;
     const db = await getPool();
@@ -196,10 +243,11 @@ export async function findHistoryByQuery(query) {
         `SELECT id, smiles, iupac_name, name, formula, molecular_weight,
                 search_count, created_at, last_used_at
          FROM search_history
-         WHERE LOWER(iupac_name) = LOWER(?) OR LOWER(name) = LOWER(?)
+         WHERE workspace_key = ?
+           AND (LOWER(iupac_name) = LOWER(?) OR LOWER(name) = LOWER(?))
          ORDER BY last_used_at DESC
          LIMIT 1`,
-        [q, q]
+        [wsKey, q, q]
     );
     return formatHistoryRow(rows[0]);
 }
@@ -210,11 +258,14 @@ export async function upsertHistory({
     name = null,
     formula = null,
     molecularWeight = null,
+    workspaceKey = GUEST_WORKSPACE_KEY,
 }) {
+    const wsKey = normalizeWorkspaceKey(workspaceKey);
+    if (wsKey === GUEST_WORKSPACE_KEY) return null;
     const db = await getPool();
     await db.query(
-        `INSERT INTO search_history (smiles, iupac_name, name, formula, molecular_weight)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO search_history (workspace_key, smiles, iupac_name, name, formula, molecular_weight)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON DUPLICATE KEY UPDATE
              iupac_name = COALESCE(VALUES(iupac_name), iupac_name),
              name = COALESCE(VALUES(name), name),
@@ -222,28 +273,38 @@ export async function upsertHistory({
              molecular_weight = COALESCE(VALUES(molecular_weight), molecular_weight),
              search_count = search_count + 1,
              last_used_at = CURRENT_TIMESTAMP(3)`,
-        [smiles, iupacName, name, formula, molecularWeight]
+        [wsKey, smiles, iupacName, name, formula, molecularWeight]
     );
     const [rows] = await db.query(
         `SELECT id, smiles, iupac_name, name, formula, molecular_weight,
                 search_count, created_at, last_used_at
          FROM search_history
-         WHERE smiles = ?
+         WHERE workspace_key = ? AND smiles = ?
          LIMIT 1`,
-        [smiles]
+        [wsKey, smiles]
     );
     return formatHistoryRow(rows[0]);
 }
 
-export async function deleteHistoryItem(id) {
+export async function deleteHistoryItem(id, workspaceKey = GUEST_WORKSPACE_KEY) {
+    const wsKey = normalizeWorkspaceKey(workspaceKey);
+    if (wsKey === GUEST_WORKSPACE_KEY) return false;
     const db = await getPool();
-    const [result] = await db.query('DELETE FROM search_history WHERE id = ?', [id]);
+    const [result] = await db.query(
+        'DELETE FROM search_history WHERE id = ? AND workspace_key = ?',
+        [id, wsKey]
+    );
     return Number(result.affectedRows || 0) > 0;
 }
 
-export async function clearAllHistory() {
+export async function clearAllHistory(workspaceKey = GUEST_WORKSPACE_KEY) {
+    const wsKey = normalizeWorkspaceKey(workspaceKey);
+    if (wsKey === GUEST_WORKSPACE_KEY) return 0;
     const db = await getPool();
-    const [result] = await db.query('DELETE FROM search_history');
+    const [result] = await db.query(
+        'DELETE FROM search_history WHERE workspace_key = ?',
+        [wsKey]
+    );
     return Number(result.affectedRows || 0);
 }
 
