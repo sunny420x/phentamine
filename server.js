@@ -31,6 +31,13 @@ import {
     pruneStaleSharedStates,
 } from './db.js';
 import { computeMoleculeInfo } from './js/chemistry.js';
+import {
+    DEFAULT_STUDIO_TITLE,
+    formatStudioPageTitle,
+    parseAppStateFromSearch,
+    decompressTokenToState,
+    normalizeAppState,
+} from './js/urlState.js';
 import { resolveIUPACToSMILES } from './iupacResolver.js';
 import { getReceptorAffinityProfile } from './receptorService.js';
 import {
@@ -155,6 +162,85 @@ export function createApp() {
         res.setHeader('Set-Cookie', parts.join('; '));
     }
 
+    async function resolveStudioPageTitleForRequest(req, historyItems = []) {
+        try {
+            let urlState = null;
+            const shortId = typeof req.query?.s === 'string' ? req.query.s.trim() : '';
+            const zToken = typeof req.query?.z === 'string' ? req.query.z.trim() : '';
+
+            if (shortId) {
+                const shared = await getSharedState(shortId);
+                if (shared?.state) {
+                    urlState = normalizeAppState(shared.state);
+                }
+            } else if (zToken) {
+                urlState = await decompressTokenToState(zToken);
+            } else {
+                const qIdx = req.originalUrl.indexOf('?');
+                if (qIdx >= 0) {
+                    urlState = parseAppStateFromSearch(req.originalUrl.slice(qIdx));
+                }
+            }
+
+            if (!urlState || !urlState.hasState) {
+                return DEFAULT_STUDIO_TITLE;
+            }
+
+            if (urlState.view === 'protein' && urlState.protein) {
+                let proteinLabel = urlState.protein;
+                try {
+                    let prot = null;
+                    if (/^\d+$/.test(urlState.protein)) {
+                        prot = await getProteinLibraryItem(Number.parseInt(urlState.protein, 10));
+                    } else if (/^[a-f0-9]{12,64}$/i.test(urlState.protein)) {
+                        prot = await getProteinLibraryItemBySeqHash(urlState.protein);
+                    }
+                    if (prot) {
+                        proteinLabel = prot.name || prot.pdbId || prot.uniprotId || proteinLabel;
+                    }
+                } catch {
+                    // Non-fatal DB lookup fallback
+                }
+
+                let ligandLabel = '';
+                if (urlState.dock) {
+                    const screenHit = Array.isArray(urlState.screening)
+                        ? urlState.screening.find((it) => it.smiles === urlState.dock && it.ligandName && it.ligandName !== it.smiles)
+                        : null;
+                    const histHit = historyItems.find((h) => h.smiles === urlState.dock);
+                    ligandLabel =
+                        (urlState.dockName && urlState.dockName !== urlState.dock ? urlState.dockName : '') ||
+                        screenHit?.ligandName ||
+                        histHit?.iupacName ||
+                        histHit?.name ||
+                        urlState.dock;
+                }
+
+                return formatStudioPageTitle({
+                    view: 'protein',
+                    proteinLabel,
+                    ligandLabel,
+                });
+            }
+
+            const molSmiles = urlState.smiles || '';
+            const histHit = molSmiles ? historyItems.find((h) => h.smiles === molSmiles) : null;
+            const moleculeLabel =
+                urlState.name ||
+                urlState.mol ||
+                histHit?.iupacName ||
+                histHit?.name ||
+                molSmiles;
+
+            return formatStudioPageTitle({
+                view: 'molecule',
+                moleculeLabel,
+            });
+        } catch {
+            return DEFAULT_STUDIO_TITLE;
+        }
+    }
+
     // Render index.html via EJS with server-side database history data (workspace-scoped)
     app.get('/', async (req, res) => {
         const ws = getRequestWorkspace(req);
@@ -174,6 +260,11 @@ export function createApp() {
         const host = forwardedHost || req.get('host') || 'localhost:3000';
         const siteOrigin = rawPublicUrl || `${proto}://${host}`;
 
+        const pageTitle = await resolveStudioPageTitleForRequest(req, historyItems);
+        const ogUrl = req.originalUrl && req.originalUrl !== '/'
+            ? `${siteOrigin}${req.originalUrl}`
+            : `${siteOrigin}/`;
+
         const initialHistoryJson = JSON.stringify(historyItems).replace(/</g, '\\u003c');
         const initialWorkspaceJson = JSON.stringify({
             selected: ws.selected,
@@ -182,9 +273,9 @@ export function createApp() {
         }).replace(/</g, '\\u003c');
         res.set('Cache-Control', 'no-store');
         res.render('index.html', {
-            title: 'Pentamine — 3D Molecular & Docking Studio',
+            title: pageTitle,
             description: 'Interactive 3D molecular viewer, human receptor affinity profiler (ChEMBL), FASTA/PDB protein viewer, molecular docking & Gemini AI pocket analysis.',
-            ogUrl: `${siteOrigin}/`,
+            ogUrl,
             ogImageUrl: `${siteOrigin}/og-image.png`,
             historyItems,
             initialHistoryJson,
@@ -1074,6 +1165,9 @@ export function createApp() {
             if (VALID_COLORS.has(raw.color) && raw.color !== 'spectrum') out.color = raw.color;
             if (typeof raw.dock === 'string' && raw.dock.trim()) {
                 out.dock = raw.dock.trim().slice(0, 1024);
+                if (typeof raw.dockName === 'string' && raw.dockName.trim() && raw.dockName.trim() !== out.dock) {
+                    out.dockName = raw.dockName.trim().slice(0, 240);
+                }
                 const p = Number.parseInt(raw.pose, 10);
                 if (Number.isInteger(p) && p > 1 && p <= 50) out.pose = p;
                 if (VALID_MODES.has(raw.ligandMode) && raw.ligandMode !== 'ball-and-stick') {

@@ -16,6 +16,8 @@ import { generate3DCoordinates } from './layout3d.js';
 import { MoleculeRenderer3D } from './renderer3d.js';
 import { initLanguage, getLanguage, setLanguage, t, translatePotencyTier } from './i18n.js';
 import {
+    DEFAULT_STUDIO_TITLE,
+    formatStudioPageTitle,
     compressStateToToken,
     serializeStateToSmartSearch,
     resolveAppStateFromSearch,
@@ -195,6 +197,8 @@ let activeProteinTab = 'docking'; // 'docking' | 'summary' | 'sequence'
 let activeDockResult = null;
 let activeDockPoseIdx = 0;
 let isDocking = false;
+let pendingDockTitleLabel = null;
+let isShowingDefaultLanding = false;
 let activeDockNotice = null; // { text, isError }
 let dockToastHideTimer = null;
 let batchInputExpanded = false;
@@ -1628,6 +1632,7 @@ function renderProteinDockingTab(protein) {
             renderer.clearDockedPose();
             renderer.frameProtein(true);
             updateLigandControlVisibility();
+            updateDocumentTitle();
             renderProteinDockingTab(protein);
             syncUrlState({ replace: true });
         });
@@ -2099,6 +2104,9 @@ async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName 
     isDocking = true;
     activeDockNotice = null;
     const displayLabel = ligandName || iupacQuery || smiles;
+    pendingDockTitleLabel = displayLabel || null;
+    isShowingDefaultLanding = false;
+    updateDocumentTitle();
     setReceptorStatus(t('runningDocking', { name: displayLabel }));
     renderProteinDockingTab(activeProteinData);
 
@@ -2151,6 +2159,8 @@ async function runDockingRequest({ smiles = null, iupacQuery = null, ligandName 
         setReceptorStatus(activeDockNotice.text, { isError: true });
     } finally {
         isDocking = false;
+        pendingDockTitleLabel = null;
+        updateDocumentTitle();
         if (activeProteinData && currentViewKind === 'protein') {
             renderProteinRightPanel(activeProteinData);
         }
@@ -2312,6 +2322,7 @@ async function runBatchScreeningRequest(rawText) {
             renderer.setDockedPose(topHit.poses[0], { focusPocket: true });
         }
         updateLigandControlVisibility();
+        updateDocumentTitle();
         syncUrlState({ replace: false });
 
         if (data.errors && data.errors.length > 0) {
@@ -2771,6 +2782,8 @@ function applyImportedProtein(data, rawFastaText = null, { skipUrlSync = false, 
     }
 
     updateLigandControlVisibility();
+    isShowingDefaultLanding = false;
+    updateDocumentTitle();
     setReceptorPanelCollapsed(false);
     renderProteinRightPanel(data);
     if (!skipUrlSync) {
@@ -2794,6 +2807,8 @@ function applyImportedMolecule(data) {
     };
     activeProteinData = null;
     activeDockResult = null;
+    isShowingDefaultLanding = false;
+    updateDocumentTitle();
     screeningResults = [];
     renderScreeningLeaderboard();
     iupacInput.value = displayName;
@@ -3646,7 +3661,7 @@ function renderHistoryPills() {
 
 async function renderFromSmiles(
     smilesStr,
-    { iupacName = null, name = null, source = null, recordHistory = false, skipUrlSync = false, replaceUrl = false } = {}
+    { iupacName = null, name = null, source = null, recordHistory = false, skipUrlSync = false, replaceUrl = false, isDefaultLanding = false } = {}
 ) {
     const parsed = parseSMILES(smilesStr);
     const molecule3D = generate3DCoordinates(parsed);
@@ -3667,6 +3682,7 @@ async function renderFromSmiles(
     };
     activeProteinData = null;
     activeDockResult = null;
+    isShowingDefaultLanding = Boolean(isDefaultLanding);
     screeningResults = [];
     renderScreeningLeaderboard();
     iupacInput.value = finalIupac;
@@ -3677,6 +3693,7 @@ async function renderFromSmiles(
         name: finalName,
         source,
     });
+    updateDocumentTitle();
 
     if (!skipUrlSync) {
         syncUrlState({ replace: replaceUrl });
@@ -3726,6 +3743,44 @@ async function searchByIUPAC(rawQuery, { skipUrlSync = false, replaceUrl = false
 
 // --- URL Query-Param History State (Shareable Links, Reload Persistence & Browser Back/Forward) ---
 
+function updateDocumentTitle() {
+    if (typeof document === 'undefined') return;
+    if (currentViewKind === 'protein' && activeProteinData) {
+        const proteinLabel =
+            activeProteinData.name ||
+            activeProteinData.pdbId ||
+            activeProteinData.uniprotId ||
+            activeProteinData.seqHash ||
+            '';
+        const ligandLabel =
+            pendingDockTitleLabel ||
+            activeDockResult?.ligandName ||
+            activeDockResult?.ligandSmiles ||
+            '';
+        document.title = formatStudioPageTitle({
+            view: 'protein',
+            proteinLabel,
+            ligandLabel,
+        });
+        return;
+    }
+
+    if (isShowingDefaultLanding) {
+        document.title = DEFAULT_STUDIO_TITLE;
+        return;
+    }
+
+    const moleculeLabel =
+        activeMoleculeMeta?.iupacName ||
+        activeMoleculeMeta?.name ||
+        activeSmiles ||
+        '';
+    document.title = formatStudioPageTitle({
+        view: moleculeLabel ? 'molecule' : 'default',
+        moleculeLabel,
+    });
+}
+
 function getCurrentAppStateObject() {
     return {
         view: currentViewKind,
@@ -3733,6 +3788,7 @@ function getCurrentAppStateObject() {
         tab: activeProteinTab,
         color: currentProteinColor,
         dock: activeDockResult?.ligandSmiles || null,
+        dockName: activeDockResult?.ligandName || null,
         pose: activeDockResult ? activeDockPoseIdx + 1 : 1,
         ligandMode: currentLigandMode,
         screening: screeningResults.map((r) => ({
@@ -3748,6 +3804,7 @@ function getCurrentAppStateObject() {
 }
 
 function syncUrlState({ replace = false } = {}) {
+    updateDocumentTitle();
     if (isRestoringFromUrl || typeof window === 'undefined' || !window.history) return;
 
     const state = getCurrentAppStateObject();
@@ -3910,6 +3967,7 @@ async function restoreStateFromUrl({ isPopState = false } = {}) {
             }
 
             updateLigandControlVisibility();
+            updateDocumentTitle();
             renderScreeningLeaderboard();
             renderProteinRightPanel(activeProteinData);
             return true;
@@ -4375,7 +4433,8 @@ async function boot() {
             name: DEFAULT_STARTER.name,
             source: DEFAULT_STARTER.source,
             recordHistory: false,
-            replaceUrl: true,
+            skipUrlSync: true,
+            isDefaultLanding: true,
         });
     }
 }

@@ -12,6 +12,39 @@ const VALID_TABS = new Set(['docking', 'summary', 'sequence']);
 const VALID_MODES = new Set(['ball-and-stick', 'space-filling', 'stick']);
 const VALID_COLORS = new Set(['spectrum', 'plddt', 'secondary']);
 
+export const DEFAULT_STUDIO_TITLE = 'Pentamine — Online Molecular Docking Studio';
+export const TITLE_BRAND_SUFFIX = 'Pentamine Online Docking';
+
+/**
+ * Formats the browser <title> and OpenGraph og:title consistently on both server (SSR) and client:
+ * - Default landing: "Pentamine — Online Molecular Docking Studio"
+ * - 3D molecule view: "<IUPAC or SMILES> — Pentamine Online Docking"
+ * - Docking (starting/active/shared): "<IUPAC or SMILES> & <Protein> — Pentamine Online Docking"
+ * - Protein-only view: "<Protein> — Pentamine Online Docking"
+ */
+export function formatStudioPageTitle({
+    view = 'default',
+    moleculeLabel = '',
+    proteinLabel = '',
+    ligandLabel = '',
+} = {}) {
+    const clean = (v) => String(v || '').replace(/\s+/g, ' ').trim();
+    const lig = clean(ligandLabel);
+    const prot = clean(proteinLabel);
+    const mol = clean(moleculeLabel);
+
+    if (view === 'protein') {
+        if (lig && prot) return `${lig} & ${prot} — ${TITLE_BRAND_SUFFIX}`;
+        if (prot) return `${prot} — ${TITLE_BRAND_SUFFIX}`;
+        if (lig) return `${lig} — ${TITLE_BRAND_SUFFIX}`;
+        return DEFAULT_STUDIO_TITLE;
+    }
+    if (view === 'molecule' && mol) {
+        return `${mol} — ${TITLE_BRAND_SUFFIX}`;
+    }
+    return DEFAULT_STUDIO_TITLE;
+}
+
 // --- Base64URL & deflate-raw helpers (works in modern browsers & Node 18+) ---
 
 function bytesToBase64Url(bytes) {
@@ -79,6 +112,9 @@ function packStateObject(state = {}) {
         if (state.color && VALID_COLORS.has(state.color) && state.color !== 'spectrum') out.c = state.color;
         if (state.dock) {
             out.d = String(state.dock).trim();
+            if (state.dockName && String(state.dockName).trim() !== out.d) {
+                out.dn = String(state.dockName).trim();
+            }
             const poseNum = Number.parseInt(state.pose, 10);
             if (Number.isInteger(poseNum) && poseNum > 1) out.po = poseNum;
             if (state.ligandMode && VALID_MODES.has(state.ligandMode) && state.ligandMode !== 'ball-and-stick') {
@@ -125,6 +161,7 @@ export function normalizeAppState(raw = {}) {
     const rawColor = String(raw.color ?? raw.c ?? '').trim().toLowerCase();
     const color = VALID_COLORS.has(rawColor) ? rawColor : null;
     const dock = String(raw.dock ?? raw.d ?? '').trim() || null;
+    const dockName = String(raw.dockName ?? raw.dn ?? '').trim() || null;
     const rawPose = Number.parseInt(raw.pose ?? raw.po ?? '1', 10);
     const pose = Number.isInteger(rawPose) && rawPose >= 1 ? rawPose : 1;
 
@@ -166,6 +203,7 @@ export function normalizeAppState(raw = {}) {
         ligandMode,
         color,
         dock,
+        dockName,
         pose,
         screening,
         showHydrogens,
@@ -231,6 +269,9 @@ export function serializeAppStateToParams(state = {}) {
         }
         if (state.dock) {
             params.set('dock', String(state.dock));
+            if (state.dockName && String(state.dockName).trim() !== String(state.dock).trim()) {
+                params.set('dn', String(state.dockName).trim());
+            }
             const poseNum = Number.parseInt(state.pose, 10);
             if (Number.isInteger(poseNum) && poseNum > 1) {
                 params.set('pose', String(poseNum));
@@ -303,6 +344,7 @@ export function parseAppStateFromSearch(searchStr = '') {
     const rawColor = (params.get('color') || '').trim().toLowerCase();
     const color = VALID_COLORS.has(rawColor) ? rawColor : null;
     const dock = (params.get('dock') || '').trim() || null;
+    const dockName = (params.get('dn') || params.get('dockName') || '').trim() || null;
     const rawPose = Number.parseInt(params.get('pose') || '1', 10);
     const pose = Number.isInteger(rawPose) && rawPose >= 1 ? rawPose : 1;
 
@@ -336,6 +378,7 @@ export function parseAppStateFromSearch(searchStr = '') {
         ligandMode,
         color,
         dock,
+        dockName,
         pose,
         screening,
         showHydrogens,
